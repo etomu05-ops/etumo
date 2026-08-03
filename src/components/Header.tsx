@@ -36,6 +36,14 @@ export default function Header() {
     return () => unsubscribe();
   }, []);
 
+  // Helper to check active route
+  const isActive = (path: string) => {
+    if (path === "/") {
+      return pathname === "/";
+    }
+    return pathname.startsWith(path);
+  };
+
   const handleLoginSuccess = () => {
     setShowAuthModal(false);
     router.push("/dashboard");
@@ -52,32 +60,32 @@ export default function Header() {
   };
 
   const BrandLogo = () => (
-  <Link
-    href="/"
-    className="flex items-center gap-3"
-    onClick={() => setIsMobileMenuOpen(false)}
-  >
-    <img
-      src="/logo.png"
-      alt="Etomu Research Logo"
-      className="w-10 h-10 object-contain"
-    />
+    <Link
+      href="/"
+      className="flex items-center gap-3"
+      onClick={() => setIsMobileMenuOpen(false)}
+    >
+      <img
+        src="/logo.png"
+        alt="Etomu Research Logo"
+        className="w-10 h-10 object-contain"
+      />
 
-    <div className="flex items-baseline gap-2">
-      <span className="text-3xl sm:text-4xl font-black tracking-tighter leading-none lowercase">
-        <span className="text-[#4285F4]">e</span>
-        <span className="text-[#EA4335]">t</span>
-        <span className="text-[#FBBC05]">o</span>
-        <span className="text-[#34A853]">m</span>
-        <span className="text-[#9333EA]">u</span>
-      </span>
+      <div className="flex items-baseline gap-2">
+        <span className="text-3xl sm:text-4xl font-black tracking-tighter leading-none lowercase">
+          <span className="text-[#4285F4]">e</span>
+          <span className="text-[#EA4335]">t</span>
+          <span className="text-[#FBBC05]">o</span>
+          <span className="text-[#34A853]">m</span>
+          <span className="text-[#9333EA]">u</span>
+        </span>
 
-      <span className="text-lg sm:text-xl font-semibold tracking-tight text-slate-700 dark:text-slate-300">
-        Research
-      </span>
-    </div>
-  </Link>
-);
+        <span className="text-lg sm:text-xl font-semibold tracking-tight text-slate-700 dark:text-slate-300">
+          Research
+        </span>
+      </div>
+    </Link>
+  );
 
   const AnimatedMenuButton = ({ isOpen, onClick }: { isOpen: boolean, onClick: () => void }) => (
     <button
@@ -172,7 +180,7 @@ export default function Header() {
         </div>
 
         <nav className="flex flex-col px-6 py-4 flex-grow overflow-y-auto">
-          
+
           {/* PRIMARY APP LINKS */}
           <div className="flex flex-col mb-2">
             <p className="text-[10px] font-bold uppercase tracking-widest text-gray-400 mb-2">Platform Tools</p>
