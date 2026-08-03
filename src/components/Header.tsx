@@ -51,11 +51,19 @@ export default function Header() {
     }
   };
 
-  const isActive = (path: string) => pathname === path;
-
   const BrandLogo = () => (
-    <Link href="/" className="flex items-center gap-3" onClick={() => setIsMobileMenuOpen(false)}>
-      <img src="/logo.png" alt="Etomu Logo" className="w-10 h-10 object-contain" />
+  <Link
+    href="/"
+    className="flex items-center gap-3"
+    onClick={() => setIsMobileMenuOpen(false)}
+  >
+    <img
+      src="/logo.png"
+      alt="Etomu Research Logo"
+      className="w-10 h-10 object-contain"
+    />
+
+    <div className="flex items-baseline gap-2">
       <span className="text-3xl sm:text-4xl font-black tracking-tighter leading-none lowercase">
         <span className="text-[#4285F4]">e</span>
         <span className="text-[#EA4335]">t</span>
@@ -63,8 +71,13 @@ export default function Header() {
         <span className="text-[#34A853]">m</span>
         <span className="text-[#9333EA]">u</span>
       </span>
-    </Link>
-  );
+
+      <span className="text-lg sm:text-xl font-semibold tracking-tight text-slate-700 dark:text-slate-300">
+        Research
+      </span>
+    </div>
+  </Link>
+);
 
   const AnimatedMenuButton = ({ isOpen, onClick }: { isOpen: boolean, onClick: () => void }) => (
     <button
