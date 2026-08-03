@@ -18,10 +18,10 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://research.etomu.com"),
   title: {
     default: "Etomu Research | Where research gets done.",
-    template: "%s | Etomu",
+    template: "%s | Etomu Research",
   },
   description: "Etomu Research is an AI-powered research workspace that helps students, researchers, and academic writers move from idea to submission-ready documents faster.",
-  applicationName: "Etomu",
+  applicationName: "Etomu Research",
   keywords: ["Research AI", "Uganda University", "Turnitin bypass", "Dissertation AI", "Data Collection", "Etomu"],
   authors: [{ name: "Etomu Team" }],
   creator: "Etomu",
