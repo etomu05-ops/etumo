@@ -15,21 +15,21 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://www.etomu.com"),
+  metadataBase: new URL("https://research.etomu.com"),
   title: {
-    default: "Etomu | Where research gets done.",
+    default: "Etomu Research | Where research gets done.",
     template: "%s | Etomu",
   },
-  description: "Etomu is an AI-powered research workspace that helps students, researchers, and academic writers move from idea to submission-ready documents faster.",
+  description: "Etomu Research is an AI-powered research workspace that helps students, researchers, and academic writers move from idea to submission-ready documents faster.",
   applicationName: "Etomu",
   keywords: ["Research AI", "Uganda University", "Turnitin bypass", "Dissertation AI", "Data Collection", "Etomu"],
   authors: [{ name: "Etomu Team" }],
   creator: "Etomu",
   openGraph: {
-    title: "Etomu | Where research gets done.",
-    description: "Etomu is an AI-powered research workspace that helps students, researchers, and academic writers move from idea to submission-ready documents faster.",
-    url: "https://www.etomu.com",
-    siteName: "Etomu",
+    title: "Etomu Research | Where research gets done.",
+    description: "Etomu Research is an AI-powered research workspace that helps students, researchers, and academic writers move from idea to submission-ready documents faster.",
+    url: "https://research.etomu.com",
+    siteName: "Etomu Research",
     type: "website",
     locale: "en_UG",
     images: [
@@ -37,14 +37,14 @@ export const metadata: Metadata = {
         url: "/og-image.png", // Ensure you add this 1200x630 image to your public folder!
         width: 1200,
         height: 630,
-        alt: "Etomu Dashboard Preview",
+        alt: "Etomu Research Dashboard Preview",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Etomu | Where research gets done.",
-    description: "Etomu is an AI-powered research workspace that helps students, researchers, and academic writers move from idea to submission-ready documents faster.",
+    title: "Etomu Research | Where research gets done.",
+    description: "Etomu Research is an AI-powered research workspace that helps students, researchers, and academic writers move from idea to submission-ready documents faster.",
     images: ["/og-image.png"],
   },
   icons: {
