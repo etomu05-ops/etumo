@@ -11,7 +11,7 @@ interface CreateProjectInput {
 export const createNewResearchProject = async (input: CreateProjectInput) => {
   try {
     const docRef = await addDoc(collection(db, "projects"), {
-      ownerId: input.userId,
+      userId: input.userId,
       topic: input.topic,
       course: input.course,
       faculty: input.faculty,

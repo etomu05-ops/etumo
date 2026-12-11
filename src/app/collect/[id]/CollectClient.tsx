@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 interface InstrumentData {
   questionCount: number;
@@ -14,57 +14,54 @@ interface ParsedQuestion {
   text: string;
 }
 
+function parseQuestionnaireText(text: string, count: number): { preamble: string; questions: ParsedQuestion[] } {
+  const firstQMatch = text.match(/\b1\.\s/);
+
+  if (!firstQMatch) {
+    return {
+      preamble: text,
+      questions: Array.from({ length: count }).map((_, i) => ({ id: i + 1, text: `Question ${i + 1}` })),
+    };
+  }
+
+  let remainingText = text.substring(firstQMatch.index).trim();
+  const questions: ParsedQuestion[] = [];
+
+  for (let i = 1; i <= count; i++) {
+    const nextQ = i + 1;
+    const nextRegex = new RegExp(`\\n${nextQ}\\.\\s`);
+    const nextMatch = remainingText.match(nextRegex);
+
+    if (nextMatch) {
+      questions.push({ id: i, text: remainingText.substring(0, nextMatch.index).trim() });
+      remainingText = remainingText.substring(nextMatch.index).trim();
+    } else {
+      questions.push({ id: i, text: remainingText.trim() });
+      break;
+    }
+  }
+  return {
+    preamble: text.substring(0, firstQMatch.index).trim(),
+    questions,
+  };
+}
+
 interface CollectClientProps {
   instrumentId: string;
   instrument: InstrumentData;
 }
 
 export default function CollectClient({ instrumentId, instrument }: CollectClientProps) {
-  const [preamble, setPreamble] = useState<string>("");
-  const [questions, setQuestions] = useState<ParsedQuestion[]>([]);
-  
+  const { preamble, questions } = instrument?.previewText
+    ? parseQuestionnaireText(instrument.previewText, instrument.questionCount)
+    : { preamble: "", questions: [] };
+
   const [answers, setAnswers] = useState<{ [key: number]: string }>({});
   const [activeQuestion, setActiveQuestion] = useState<ParsedQuestion | null>(null);
   const [tempAnswer, setTempAnswer] = useState<string>("");
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
-
-  // Parse the pre-fetched text immediately on load
-  useEffect(() => {
-    if (instrument?.previewText) {
-      parseQuestionnaireText(instrument.previewText, instrument.questionCount);
-    }
-  }, [instrument]);
-
-  const parseQuestionnaireText = (text: string, count: number) => {
-    const firstQMatch = text.match(/\b1\.\s/);
-    
-    if (!firstQMatch) {
-      setPreamble(text);
-      setQuestions(Array.from({ length: count }).map((_, i) => ({ id: i + 1, text: `Question ${i + 1}` })));
-      return;
-    }
-
-    setPreamble(text.substring(0, firstQMatch.index).trim());
-    let remainingText = text.substring(firstQMatch.index!);
-    const parsed: ParsedQuestion[] = [];
-
-    for (let i = 1; i <= count; i++) {
-      const nextQ = i + 1;
-      const nextRegex = new RegExp(`\\n${nextQ}\\.\\s`);
-      const nextMatch = remainingText.match(nextRegex);
-
-      if (nextMatch) {
-        parsed.push({ id: i, text: remainingText.substring(0, nextMatch.index).trim() });
-        remainingText = remainingText.substring(nextMatch.index!).trim();
-      } else {
-        parsed.push({ id: i, text: remainingText.trim() });
-        break;
-      }
-    }
-    setQuestions(parsed);
-  };
 
   const openQuestionModal = (q: ParsedQuestion) => {
     setTempAnswer(answers[q.id] || "");
@@ -110,7 +107,7 @@ export default function CollectClient({ instrumentId, instrument }: CollectClien
           </div>
           <h1 className="text-2xl font-black tracking-tight text-gray-900 mb-2">Response Recorded</h1>
           <p className="text-sm text-gray-500 font-medium mb-6 leading-relaxed">
-            Thank you for participating. Your response has been securely transmitted to the researcher's database.
+            Thank you for participating. Your response has been securely transmitted to the researcher&apos;s database.
           </p>
           <p className="text-[10px] font-bold uppercase tracking-widest text-gray-400">Powered by Etomu Engine</p>
         </div>

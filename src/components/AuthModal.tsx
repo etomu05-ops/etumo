@@ -88,7 +88,7 @@ export default function AuthModal({ isOpen, onClose, onSuccess, initializing }: 
   const handleReadyToContinue = () => {
     const redirectPath = searchParams?.get("redirect");
 
-    if (redirectPath) {
+    if (redirectPath?.startsWith("/") && !redirectPath.startsWith("//") && !redirectPath.includes("\\")) {
       // If they came from a specific page (like Data Collector), send them exactly back there
       router.push(redirectPath);
     } else {

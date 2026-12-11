@@ -2,6 +2,17 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer components {
+  .editor-tool {
+    @apply border border-gray-300 bg-white px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50;
+  }
+
+  .editor-page-break {
+    @apply my-6 border-t-2 border-dashed border-amber-500;
+    break-after: page;
+  }
+}
+
 /* Force the sharp, edge-to-edge minimalist UI globally */
 * {
   border-radius: 0px !important;

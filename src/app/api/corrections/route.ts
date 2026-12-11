@@ -1,7 +1,21 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { GoogleGenerativeAI, GoogleGenerativeAIAbortError } from "@google/generative-ai";
+import { createHash } from "crypto";
+import { FieldValue } from "firebase-admin/firestore";
 import { NextResponse } from "next/server";
-import { db } from "@/lib/firebase";
-import { doc, getDoc, updateDoc } from "firebase/firestore";
+import { GEMINI_REQUEST_TIMEOUT_MS, getGeminiGenerationConfig } from "@/lib/ai-config";
+import { getAdminDb } from "@/lib/firebase-admin";
+import { getAuthenticatedUserId } from "@/lib/server-auth";
+import { getGeminiUsageLog } from "@/lib/ai-usage";
+import { getFormattingPrompt } from "@/lib/guidelines-profile";
+import {
+  CreditLedgerError,
+  getCreditBalance,
+  releaseCredits,
+  reserveCredits,
+  settleCredits,
+} from "@/lib/credits";
+import { CREDIT_PACKAGES, OPERATION_TARIFFS } from "@/lib/pricing";
+import { plainTextToEditorDocument } from "@/lib/editor-content";
 
 // Initialize AI without binding a specific model globally
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
@@ -10,7 +24,7 @@ const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 // --- THE RESILIENCY ENGINE (MULTIMODAL SUPPORT) ---
-async function applyCorrectionsWithResiliency(promptParts: any[]) {
+async function applyCorrectionsWithResiliency(promptParts: any[], maxOutputTokens: number) {
   // The Corrected Etomu Cascade
 const cascade = [
   "gemini-3.1-pro-preview", // Note the -preview suffix!
@@ -22,14 +36,21 @@ const cascade = [
 
   for (let i = 0; i < cascade.length; i++) {
     const currentModelName = cascade[i];
-    const model = genAI.getGenerativeModel({ model: currentModelName });
+    const model = genAI.getGenerativeModel({
+      model: currentModelName,
+      generationConfig: getGeminiGenerationConfig(currentModelName, { maxOutputTokens }),
+    });
 
     for (let attempt = 1; attempt <= MAX_RETRIES_PER_MODEL; attempt++) {
       try {
         console.log(`[Corrections - Attempt ${attempt}] Sending request to ${currentModelName}...`);
         // generateContent accepts the array of text/image parts directly
-        return await model.generateContent(promptParts);
+        return {
+          result: await model.generateContent(promptParts, { timeout: GEMINI_REQUEST_TIMEOUT_MS }),
+          model: currentModelName,
+        };
       } catch (error: any) {
+        if (error instanceof GoogleGenerativeAIAbortError) throw error;
         // Detect 503 Service Unavailable or High Demand errors
         const isTrafficError = 
           error.status === 503 || 
@@ -57,25 +78,124 @@ const cascade = [
 }
 
 export async function POST(req: Request) {
+  let reservationId: string | null = null;
+  let settled = false;
+  let userId: string | null = null;
   try {
+    userId = await getAuthenticatedUserId(req);
+    if (!userId) {
+      return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+    }
+    const idempotencyKey = req.headers.get("Idempotency-Key");
+    if (!idempotencyKey) {
+      return NextResponse.json({ error: "Idempotency-Key header is required." }, { status: 400 });
+    }
+
     const formData = await req.formData();
-    const projectId = formData.get("projectId") as string;
-    const chapterKey = formData.get("chapterKey") as string;
-    const feedbackText = formData.get("feedbackText") as string;
-    const imageFile = formData.get("image") as File | null;
+    const projectIdValue = formData.get("projectId");
+    const chapterKeyValue = formData.get("chapterKey");
+    const feedbackTextValue = formData.get("feedbackText");
+    const imageValue = formData.get("image");
+    const expectedCreditsValue = formData.get("expectedCredits");
 
-    // 1. Fetch the current project and the specific chapter to rewrite
-    const projectRef = doc(db, "projects", projectId);
-    const projectSnap = await getDoc(projectRef);
+    if (
+      typeof projectIdValue !== "string" ||
+      !projectIdValue.trim() ||
+      projectIdValue.includes("/") ||
+      typeof chapterKeyValue !== "string" ||
+      !/^[A-Za-z0-9_-]+$/.test(chapterKeyValue) ||
+      typeof expectedCreditsValue !== "string" ||
+      !/^\d+$/.test(expectedCreditsValue)
+    ) {
+      return NextResponse.json({ error: "A valid project ID and section key are required." }, { status: 400 });
+    }
+    if (feedbackTextValue !== null && typeof feedbackTextValue !== "string") {
+      return NextResponse.json({ error: "Supervisor feedback must be plain text." }, { status: 400 });
+    }
+    if (imageValue !== null && !(imageValue instanceof File)) {
+      return NextResponse.json({ error: "The image attachment is invalid." }, { status: 400 });
+    }
 
-    if (!projectSnap.exists()) {
+    const projectId = projectIdValue;
+    const chapterKey = chapterKeyValue;
+    const expectedCredits = Number(expectedCreditsValue);
+    const feedbackText = typeof feedbackTextValue === "string" ? feedbackTextValue : "";
+    const imageFile = imageValue instanceof File ? imageValue : null;
+
+    if (!feedbackText.trim() && !imageFile) {
+      return NextResponse.json({ error: "Provide supervisor feedback or an image." }, { status: 400 });
+    }
+    if (imageFile && (!["image/png", "image/jpeg", "image/webp"].includes(imageFile.type) || imageFile.size > 10 * 1024 * 1024)) {
+      return NextResponse.json({ error: "Upload a PNG, JPEG, or WebP image up to 10 MB." }, { status: 400 });
+    }
+
+    const db = getAdminDb();
+    const projectRef = db.collection("projects").doc(projectId);
+    const projectSnap = await projectRef.get();
+
+    if (!projectSnap.exists) {
       return NextResponse.json({ error: "Project not found." }, { status: 404 });
     }
 
-    const projectData = projectSnap.data();
-    const currentChapterContent = projectData.content[chapterKey];
-    if (!currentChapterContent) {
+    const projectData = projectSnap.data()!;
+    if (projectData.userId !== userId && projectData.ownerId !== userId) {
+      return NextResponse.json({ error: "You do not have access to this project." }, { status: 403 });
+    }
+
+    const currentChapterContent = projectData.content?.[chapterKey];
+    if (typeof currentChapterContent !== "string" || !currentChapterContent.trim()) {
       return NextResponse.json({ error: "No chapter content exists to correct." }, { status: 400 });
+    }
+    const profileSection = Array.isArray(projectData.guidelinesProfile?.sections)
+      ? projectData.guidelinesProfile.sections.find((section: { id?: unknown }) => section.id === chapterKey)
+      : undefined;
+    const legacySection = Array.isArray(projectData.guidelines?.structure)
+      ? projectData.guidelines.structure.find((section: { key?: unknown }) => section.key === chapterKey)
+      : undefined;
+    const sectionRequirements = [
+      profileSection?.title && `Required section title: ${profileSection.title}`,
+      legacySection?.label && `Required section title: ${legacySection.label}`,
+      projectData.guidelinesProfile?.formattingRules &&
+        `Formatting requirements: ${getFormattingPrompt(projectData.guidelinesProfile.formattingRules)}`,
+      projectData.guidelinesProfile?.citationStyle && `Citation style: ${projectData.guidelinesProfile.citationStyle}`,
+      profileSection?.targetWordCount && `Target word count: ${JSON.stringify(profileSection.targetWordCount)}`,
+      profileSection?.requiredSubheadings?.length &&
+        `Required subheadings: ${profileSection.requiredSubheadings.join("; ")}`,
+      profileSection?.instructions,
+      profileSection?.rubric?.length && `Assessment requirements: ${profileSection.rubric.join("; ")}`,
+      projectData.guidelinesProfile?.complianceRules?.length &&
+        `Institutional compliance requirements: ${projectData.guidelinesProfile.complianceRules.join("; ")}`,
+      legacySection?.instructions,
+      legacySection?.requiredSubheadings?.length &&
+        `Required subheadings: ${legacySection.requiredSubheadings.join("; ")}`,
+      legacySection?.rubric?.length && `Assessment requirements: ${legacySection.rubric.join("; ")}`,
+    ].filter((requirement): requirement is string => typeof requirement === "string" && requirement.trim().length > 0);
+    if (expectedCredits !== OPERATION_TARIFFS.supervisorRevisionPerSection) {
+      return NextResponse.json(
+        { code: "QUOTE_STALE", error: "The revision cost changed. Request a new quote before continuing." },
+        { status: 409 }
+      );
+    }
+
+    const reservation = await reserveCredits({
+      userId,
+      amount: expectedCredits,
+      operation: `supervisor-revision:${chapterKey}`,
+      idempotencyKey,
+    });
+    reservationId = reservation.reservationId;
+    if (!reservation.isNew) {
+      if (reservation.status === "settled" && reservation.result) {
+        settled = true;
+        return NextResponse.json({
+          ...(reservation.result as { success: boolean; updatedContent: string }),
+          creditBalance: (await getCreditBalance(userId)).creditBalance,
+        });
+      }
+      return NextResponse.json(
+        { error: "This operation is already in progress. Retry with the same idempotency key." },
+        { status: 409 }
+      );
     }
 
     // 2. Build the multi-modal AI payload with Strict Formatting Guardrails
@@ -84,9 +204,12 @@ export async function POST(req: Request) {
       
       Original Chapter Content:
       ${currentChapterContent}
+
+      Institutional requirements for this section:
+      ${sectionRequirements.length ? sectionRequirements.join("\n") : "Preserve the existing structure and requirements."}
       
       Supervisor Feedback:
-      ${feedbackText || "See attached image for corrections."}
+      ${feedbackText?.trim() || "See attached image for corrections."}
       
       Your explicit task: Rewrite the chapter to completely satisfy the supervisor's corrections.
       
@@ -111,22 +234,88 @@ export async function POST(req: Request) {
     }
 
     // 3. Generate the corrected rewrite using the Resilient Fallback Engine
-    const result = await applyCorrectionsWithResiliency(promptParts);
-    let correctedText = result.response.text().trim();
+    const currentWordCount = currentChapterContent.trim().split(/\s+/).length;
+    const maxOutputTokens = Math.min(8_192, Math.ceil(currentWordCount * 1.6) + 500);
+    const generation = await applyCorrectionsWithResiliency(promptParts, maxOutputTokens);
+    let correctedText = generation.result.response.text().trim();
 
     // 4. Safety Cleanup: Strip out conversational intro phrases and markdown blocks
     correctedText = correctedText.replace(/```(md|markdown|html)?/gi, "").replace(/```/g, "").trim();
     correctedText = correctedText.replace(/^(Here is|Sure|Certainly|I have).*?\n/i, "").trim();
 
     // 5. Update the Firestore database with the new version
-    await updateDoc(projectRef, {
-      [`content.${chapterKey}`]: correctedText,
-    });
+    const responsePayload = { success: true, updatedContent: correctedText };
+    const updatedEditorContent = plainTextToEditorDocument(correctedText);
+    const updatedContentHash = createHash("sha256").update(JSON.stringify(updatedEditorContent)).digest("hex");
+    await settleCredits(userId, reservationId, responsePayload, async (transaction) => {
+      const sectionRef = projectRef.collection("sections").doc(chapterKey);
+      const sectionSnapshot = await transaction.get(sectionRef);
+      const previous = sectionSnapshot.data();
+      const previousVersion = Number(previous?.version) || 1;
+      const previousContent = previous?.contentJson || plainTextToEditorDocument(currentChapterContent);
+      const previousText = previous?.contentText || currentChapterContent;
+      const previousHistoryRef = sectionRef.collection("versions").doc(`v${previousVersion}`);
+      transaction.set(previousHistoryRef, {
+        version: previousVersion,
+        contentJson: previousContent,
+        contentText: previousText,
+        savedAt: previous?.updatedAt || FieldValue.serverTimestamp(),
+      });
+      transaction.set(sectionRef, {
+        contentJson: updatedEditorContent,
+        contentText: correctedText,
+        contentHash: updatedContentHash,
+        version: previousVersion + 1,
+        updatedAt: FieldValue.serverTimestamp(),
+        updatedBy: userId,
+      });
+      transaction.update(projectRef, {
+        [`content.${chapterKey}`]: correctedText,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }, getGeminiUsageLog(
+      generation.model,
+      generation.result.response.usageMetadata
+    ));
+    settled = true;
+    const creditBalance = await getCreditBalance(userId);
 
-    return NextResponse.json({ success: true, updatedContent: correctedText }, { status: 200 });
+    return NextResponse.json({ ...responsePayload, creditBalance: creditBalance.creditBalance }, { status: 200 });
 
   } catch (error: any) {
     console.error("Error applying corrections:", error);
+    if (reservationId && userId && !settled) {
+      try {
+        await releaseCredits(userId, reservationId);
+      } catch (releaseError) {
+        console.error("Failed to release supervisor-revision credits:", releaseError);
+      }
+    }
+    if (error instanceof CreditLedgerError) {
+      const status = error.code === "INSUFFICIENT_CREDITS" ? 402
+        : error.code === "TERMS_REQUIRED" ? 403
+        : error.code === "IDEMPOTENCY_CONFLICT" || error.code === "RESERVATION_CLOSED" ? 409
+          : 400;
+      return NextResponse.json({
+        code: error.code,
+        error: error.message,
+        ...(error.code === "INSUFFICIENT_CREDITS" && { packages: CREDIT_PACKAGES }),
+        ...error.details,
+      }, { status });
+    }
+    if (error instanceof GoogleGenerativeAIAbortError) {
+      return NextResponse.json(
+        { code: "AI_TIMEOUT", error: "Supervisor revision timed out. Reserved credits were released; please retry." },
+        { status: 504 }
+      );
+    }
+
+    if (error.message === "Project not found.") {
+      return NextResponse.json({ error: error.message }, { status: 404 });
+    }
+    if (error.message === "You do not have access to this project.") {
+      return NextResponse.json({ error: error.message }, { status: 403 });
+    }
 
     // CATCH THE CUSTOM CASCADE FAILURE
     if (error.message === "ALL_MODELS_EXHAUSTED") {

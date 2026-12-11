@@ -33,7 +33,7 @@ export default function DashboardPage() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       if (!currentUser) {
-        router.push("/");
+        router.push("/login?redirect=/dashboard");
         return;
       }
 
@@ -44,15 +44,26 @@ export default function DashboardPage() {
         const projectsQuery = getDocs(
           query(collection(db, "projects"), where("userId", "==", currentUser.uid))
         );
+        const legacyProjectsQuery = getDocs(
+          query(collection(db, "projects"), where("ownerId", "==", currentUser.uid))
+        );
         const instrumentsQuery = getDocs(
           query(collection(db, "instruments"), where("userId", "==", currentUser.uid))
         );
 
-        const [projectsSnap, instrumentsSnap] = await Promise.all([projectsQuery, instrumentsQuery]);
+        const [projectSnapshots, legacyProjectsSnap, instrumentsSnap] = await Promise.all([
+          projectsQuery,
+          legacyProjectsQuery,
+          instrumentsQuery
+        ]);
         
         const fetchedProjects: Project[] = [];
-        projectsSnap.forEach((doc) => {
-          fetchedProjects.push({ id: doc.id, ...doc.data() } as Project);
+        const seenProjectIds = new Set<string>();
+        [...projectSnapshots.docs, ...legacyProjectsSnap.docs].forEach((doc) => {
+          if (!seenProjectIds.has(doc.id)) {
+            seenProjectIds.add(doc.id);
+            fetchedProjects.push({ id: doc.id, ...doc.data() } as Project);
+          }
         });
 
         const fetchedInstruments: Instrument[] = [];
@@ -148,7 +159,7 @@ export default function DashboardPage() {
                 <div className="w-10 h-10 bg-blue-50 text-blue-600 rounded-lg flex items-center justify-center mb-4 font-black text-xl">1</div>
                 <h3 className="text-lg font-bold text-gray-900 mb-2">Research Workspace</h3>
                 <p className="text-xs text-gray-500 leading-relaxed mb-4 flex-grow">
-                  Enter your topic and upload your university's manual. The AI will guide you step-by-step to draft and export a perfectly formatted Word document.
+                  Enter your topic and upload your university&apos;s manual. The AI will guide you step-by-step to draft and export a perfectly formatted Word document.
                 </p>
                 <Link href="/" className="text-xs font-bold text-blue-600 uppercase tracking-widest hover:underline mt-auto">Start Drafting &rarr;</Link>
               </div>
@@ -157,7 +168,7 @@ export default function DashboardPage() {
                 <div className="w-10 h-10 bg-yellow-50 text-yellow-600 rounded-lg flex items-center justify-center mb-4 font-black text-xl">2</div>
                 <h3 className="text-lg font-bold text-gray-900 mb-2">Originality Center</h3>
                 <p className="text-xs text-gray-500 leading-relaxed mb-4 flex-grow">
-                  Got flagged by Turnitin? Paste your text or upload your PDF report. Our engine will rewrite your document to bypass AI and plagiarism detectors.
+                  Review flagged text or upload a PDF report for AI-assisted analysis. Suggested revisions do not guarantee detector scores.
                 </p>
                 <Link href="/originality" className="text-xs font-bold text-yellow-600 uppercase tracking-widest hover:underline mt-auto">Clean Document &rarr;</Link>
               </div>

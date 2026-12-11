@@ -124,13 +124,11 @@ export default function AnalyticsDashboard({ params }: { params: { id: string } 
         data.push(rowData);
       });
 
-      const XLSX = await import("xlsx");
-      
-      const ws = XLSX.utils.aoa_to_sheet(data);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "Survey Responses");
-
-      XLSX.writeFile(wb, `Etomu_Data_${params.id}.xlsx`);
+      const XLSX = await import("@e965/xlsx");
+      const worksheet = XLSX.utils.aoa_to_sheet(data);
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Survey Responses");
+      XLSX.writeFile(workbook, `Etomu_Data_${params.id}.xlsx`);
     } catch (err) {
       alert("Failed to export Excel file.");
       console.error(err);

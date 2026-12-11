@@ -1,172 +1,179 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { auth } from "@/lib/firebase";
+import { PAYMENT_PRODUCTS, PaymentProductId } from "@/lib/payment-products";
 
 interface PaymentModalProps {
-  amount: number;
+  productId: PaymentProductId;
   description: string;
   onSuccess: () => void;
   onCancel: () => void;
 }
 
-export default function PaymentModal({ amount, description, onSuccess, onCancel }: PaymentModalProps) {
+export default function PaymentModal({ productId, description, onSuccess, onCancel }: PaymentModalProps) {
   const [phoneNumber, setPhoneNumber] = useState("");
   const [step, setStep] = useState<"input" | "processing" | "waiting_for_pin" | "success" | "failed">("input");
   const [errorMessage, setErrorMessage] = useState("");
   const [reference, setReference] = useState<string | null>(null);
+  const product = PAYMENT_PRODUCTS[productId];
+  const onSuccessRef = useRef(onSuccess);
 
-  // Poll for status when waiting for PIN
   useEffect(() => {
-    let interval: NodeJS.Timeout;
+    onSuccessRef.current = onSuccess;
+  }, [onSuccess]);
+
+  useEffect(() => {
+    let interval: ReturnType<typeof setInterval> | undefined;
+    let successTimeout: ReturnType<typeof setTimeout> | undefined;
 
     if (step === "waiting_for_pin" && reference) {
       interval = setInterval(async () => {
         try {
-          const res = await fetch(`/api/pay/status?reference=${reference}`);
-          const data = await res.json();
+          const currentUser = auth.currentUser;
+          if (!currentUser) throw new Error("Please sign in again to check your payment.");
+          const idToken = await currentUser.getIdToken();
+          const response = await fetch(`/api/pay/status?reference=${encodeURIComponent(reference)}`, {
+            headers: { Authorization: `Bearer ${idToken}` },
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "Unable to check the payment status.");
 
           if (data.status === "Success") {
             setStep("success");
-            clearInterval(interval);
-            setTimeout(() => onSuccess(), 2000); // Trigger the unlock after 2 seconds
+            if (interval) clearInterval(interval);
+            successTimeout = setTimeout(() => onSuccessRef.current(), 1500);
           } else if (data.status === "Failed") {
             setStep("failed");
-            setErrorMessage("Transaction failed or was cancelled by the user.");
-            clearInterval(interval);
+            setErrorMessage("The payment failed or was cancelled.");
+            if (interval) clearInterval(interval);
           }
-          // If status is "Pending", it just loops and checks again
         } catch (error) {
-          console.error("Polling error", error);
+          console.error("MarzPay status polling failed:", error);
         }
-      }, 4000); // Poll every 4 seconds
+      }, 8_000);
     }
 
-    return () => clearInterval(interval);
-  }, [step, reference, onSuccess]);
+    return () => {
+      if (interval) clearInterval(interval);
+      if (successTimeout) clearTimeout(successTimeout);
+    };
+  }, [step, reference]);
 
   const handleInitiatePayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (phoneNumber.length < 10) {
-      setErrorMessage("Please enter a valid phone number (e.g., 077XXXXXXX)");
-      return;
-    }
-
     setStep("processing");
     setErrorMessage("");
 
     try {
-      const res = await fetch("/api/pay/initiate", {
+      const currentUser = auth.currentUser;
+      if (!currentUser) throw new Error("Please sign in again to continue.");
+      const idToken = await currentUser.getIdToken();
+      const response = await fetch("/api/pay/initiate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phoneNumber, amount, description })
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ productId, phoneNumber }),
       });
-
-      const data = await res.json();
-
-      if (!res.ok) throw new Error(data.error);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to initiate payment.");
 
       setReference(data.reference);
       setStep("waiting_for_pin");
-    } catch (err: any) {
+    } catch (error) {
       setStep("input");
-      setErrorMessage(err.message || "Failed to initiate payment. Please try again.");
+      setErrorMessage(error instanceof Error ? error.message : "Unable to initiate payment.");
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[300] bg-gray-900/90 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-300">
-      <div className="bg-white max-w-md w-full p-8 shadow-2xl relative border-t-4 border-[#d97706]">
-        
+    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-gray-900/90 p-4 backdrop-blur-sm animate-in fade-in duration-300">
+      <div className="relative w-full max-w-md border-t-4 border-[#d97706] bg-white p-8 shadow-2xl">
         {step !== "waiting_for_pin" && step !== "success" && (
-          <button onClick={onCancel} className="absolute top-4 right-4 text-gray-400 hover:text-black font-bold p-2 text-xl transition-colors">✕</button>
+          <button onClick={onCancel} className="absolute right-4 top-4 p-2 text-xl font-bold text-gray-400 transition-colors hover:text-black">✕</button>
         )}
 
-        {/* STEP 1: INPUT */}
         {step === "input" && (
           <div className="animate-in slide-in-from-bottom-4 duration-300">
-            <h2 className="text-2xl font-black text-gray-900 tracking-tight mb-2">Checkout</h2>
-            <p className="text-sm text-gray-500 mb-6 font-medium">{description}</p>
-
-            <div className="bg-orange-50 border border-orange-200 p-4 mb-6 flex justify-between items-center">
-              <span className="text-xs font-bold uppercase tracking-widest text-orange-900">Total Due</span>
-              <span className="text-xl font-black text-[#d97706]">{amount.toLocaleString()} UGX</span>
+            <h2 className="mb-2 text-2xl font-black tracking-tight text-gray-900">MarzPay checkout</h2>
+            <p className="mb-6 text-sm font-medium text-gray-500">{description}</p>
+            <div className="mb-6 flex items-center justify-between border border-orange-200 bg-orange-50 p-4">
+              <span className="text-xs font-bold uppercase tracking-widest text-orange-900">Total due</span>
+              <span className="text-xl font-black text-[#d97706]">{product.amountUgx.toLocaleString()} UGX</span>
             </div>
-
-            {errorMessage && <p className="text-xs font-bold text-red-600 bg-red-50 p-3 mb-4 border border-red-200">{errorMessage}</p>}
-
+            {product.kind === "credits" && (
+              <p className="mb-4 text-sm font-semibold text-gray-700">
+                You will receive {product.credits.toLocaleString()} credits after MarzPay confirms payment.
+              </p>
+            )}
+            {errorMessage && <p className="mb-4 border border-red-200 bg-red-50 p-3 text-xs font-bold text-red-600">{errorMessage}</p>}
             <form onSubmit={handleInitiatePayment}>
-              <label className="block text-xs font-bold uppercase tracking-widest text-gray-900 mb-2">Mobile Money Number</label>
+              <label className="mb-2 block text-xs font-bold uppercase tracking-widest text-gray-900">Ugandan Mobile Money Number</label>
               <input
                 type="tel"
-                placeholder="077XXXXXXX or 075XXXXXXX"
-                className="w-full border-2 border-gray-300 p-4 outline-none focus:border-black font-mono text-lg mb-6 transition-colors"
+                placeholder="077XXXXXXX or +2567XXXXXXX"
+                className="mb-6 w-full border-2 border-gray-300 p-4 font-mono text-lg outline-none transition-colors focus:border-black"
                 value={phoneNumber}
-                onChange={(e) => setPhoneNumber(e.target.value)}
+                onChange={(event) => setPhoneNumber(event.target.value)}
                 required
               />
-              <button type="submit" className="w-full bg-black text-white py-4 uppercase text-xs font-bold tracking-widest hover:bg-gray-800 transition-colors shadow-md">
-                Pay Now
+              <button type="submit" className="w-full bg-black py-4 text-xs font-bold uppercase tracking-widest text-white shadow-md transition-colors hover:bg-gray-800">
+                Pay with MTN or Airtel Money
               </button>
             </form>
-            <div className="flex items-center justify-center gap-4 mt-6 opacity-50">
-              <span className="text-[10px] font-bold uppercase tracking-widest">Supported:</span>
-              <span className="text-xs font-black">MTN MoMo</span>
-              <span className="text-xs font-black">Airtel Money</span>
-            </div>
           </div>
         )}
 
-        {/* STEP 2: PROCESSING INITIATION */}
         {step === "processing" && (
-          <div className="text-center py-8 animate-in zoom-in-95 duration-300">
-            <div className="w-12 h-12 border-4 border-gray-200 border-t-[#d97706] rounded-full animate-spin mx-auto mb-6" />
-            <h3 className="text-lg font-bold text-gray-900 mb-2">Connecting to Network...</h3>
-            <p className="text-xs text-gray-500 uppercase tracking-widest">Generating secure transaction</p>
+          <div className="animate-in zoom-in-95 py-8 text-center duration-300">
+            <div className="mx-auto mb-6 h-12 w-12 animate-spin rounded-full border-4 border-gray-200 border-t-[#d97706]" />
+            <h3 className="mb-2 text-lg font-bold text-gray-900">Connecting to MarzPay...</h3>
+            <p className="text-xs uppercase tracking-widest text-gray-500">Creating a secure collection</p>
           </div>
         )}
 
-        {/* STEP 3: WAITING FOR USER TO ENTER PIN */}
         {step === "waiting_for_pin" && (
-          <div className="text-center py-8 animate-in slide-in-from-bottom-4 duration-300">
-            <div className="w-20 h-20 bg-orange-100 rounded-full flex items-center justify-center mx-auto mb-6 animate-pulse">
-              <svg className="w-10 h-10 text-[#d97706]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" /></svg>
+          <div className="animate-in slide-in-from-bottom-4 py-8 text-center duration-300">
+            <div className="mx-auto mb-6 flex h-20 w-20 animate-pulse items-center justify-center rounded-full bg-orange-100">
+              <svg className="h-10 w-10 text-[#d97706]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" /></svg>
             </div>
-            <h3 className="text-xl font-black text-gray-900 mb-2 tracking-tight">Check your phone</h3>
-            <p className="text-sm text-gray-600 mb-8 font-medium leading-relaxed">
-              A payment prompt has been sent to <b className="text-black">{phoneNumber}</b>. <br/> Please enter your Mobile Money PIN to complete the transaction.
+            <h3 className="mb-2 text-xl font-black tracking-tight text-gray-900">Check your phone</h3>
+            <p className="mb-8 text-sm font-medium leading-relaxed text-gray-600">
+              Approve the MarzPay prompt sent to <b className="text-black">{phoneNumber}</b>.
             </p>
-            <div className="flex items-center justify-center gap-3 text-xs font-bold text-[#d97706] uppercase tracking-widest">
-              <div className="w-3 h-3 border-2 border-[#d97706] border-t-transparent rounded-full animate-spin" />
-              Waiting for confirmation...
+            <div className="flex items-center justify-center gap-3 text-xs font-bold uppercase tracking-widest text-[#d97706]">
+              <div className="h-3 w-3 animate-spin rounded-full border-2 border-[#d97706] border-t-transparent" />
+              Waiting for provider confirmation...
             </div>
           </div>
         )}
 
-        {/* STEP 4: SUCCESS */}
         {step === "success" && (
-          <div className="text-center py-8 animate-in zoom-in-95 duration-300">
-            <div className="w-20 h-20 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-6">
+          <div className="animate-in zoom-in-95 py-8 text-center duration-300">
+            <div className="mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-full bg-green-100">
               <span className="text-4xl">✓</span>
             </div>
-            <h3 className="text-xl font-black text-green-700 mb-2 tracking-tight uppercase tracking-widest">Payment Received</h3>
-            <p className="text-sm text-gray-600 font-medium">Unlocking your document now...</p>
+            <h3 className="mb-2 text-xl font-black uppercase tracking-widest text-green-700">Payment confirmed</h3>
+            <p className="text-sm font-medium text-gray-600">
+              {product.kind === "credits" ? `${product.credits.toLocaleString()} credits were added to your account.` : "Your payment was confirmed."}
+            </p>
           </div>
         )}
 
-        {/* STEP 5: FAILED */}
         {step === "failed" && (
-          <div className="text-center py-8 animate-in slide-in-from-bottom-4 duration-300">
-            <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-6">
+          <div className="animate-in slide-in-from-bottom-4 py-8 text-center duration-300">
+            <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-red-100">
               <span className="text-3xl text-red-600">✕</span>
             </div>
-            <h3 className="text-xl font-black text-gray-900 mb-2">Payment Failed</h3>
-            <p className="text-sm text-gray-600 mb-8 font-medium">{errorMessage}</p>
-            <button onClick={() => setStep("input")} className="w-full bg-black text-white py-4 uppercase text-xs font-bold tracking-widest hover:bg-gray-800 transition-colors shadow-md">
-              Try Again
+            <h3 className="mb-2 text-xl font-black text-gray-900">Payment not completed</h3>
+            <p className="mb-8 text-sm font-medium text-gray-600">{errorMessage}</p>
+            <button onClick={() => { setReference(null); setStep("input"); }} className="w-full bg-black py-4 text-xs font-bold uppercase tracking-widest text-white shadow-md transition-colors hover:bg-gray-800">
+              Try again
             </button>
           </div>
         )}
-
       </div>
     </div>
   );

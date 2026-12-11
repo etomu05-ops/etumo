@@ -1,10 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { db, auth } from "@/lib/firebase";
-import { collection, getDocs } from "firebase/firestore";
-import { onAuthStateChanged } from "firebase/auth";
+import { auth } from "@/lib/firebase";
+import { onAuthStateChanged, User } from "firebase/auth";
 import Link from "next/link";
 
 // Dynamically pull the admin email from Vercel/Local Environment
@@ -23,6 +22,7 @@ export default function HiddenAdminDashboard() {
   const router = useRouter();
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<DashboardStats>({
     totalUsers: 0,
     verifiedUsers: 0,
@@ -31,6 +31,23 @@ export default function HiddenAdminDashboard() {
     totalRevenue: 0,
     smsSpent: 0,
   });
+
+  const fetchDashboardData = useCallback(async (user: User) => {
+    try {
+      const idToken = await user.getIdToken();
+      const response = await fetch("/api/admin/summary", {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to load admin dashboard metrics.");
+      setStats(data.stats as DashboardStats);
+      setIsAuthorized(true);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Unable to load admin dashboard metrics.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   // 1. SECURITY LOCK: Verify Admin Identity against Environment Variable
   useEffect(() => {
@@ -41,68 +58,30 @@ export default function HiddenAdminDashboard() {
     }
 
     const unsubscribe = onAuthStateChanged(auth, (user) => {
-      // Strictly compare the logged-in Firebase user's email to your Vercel variable
-      if (user && user.email === ADMIN_EMAIL) {
-        setIsAuthorized(true);
-        fetchDashboardData();
+      if (user && user.email?.trim().toLowerCase() === ADMIN_EMAIL.trim().toLowerCase()) {
+        void fetchDashboardData(user);
       } else {
-        // Kick unauthorized users back to the homepage immediately
         router.replace("/");
       }
     });
     return () => unsubscribe();
-  }, [router]);
+  }, [fetchDashboardData, router]);
 
-  // 2. DATA ENGINE: Pull live metrics from Firestore
-  const fetchDashboardData = async () => {
-    try {
-      // Fetch Users
-      const usersSnapshot = await getDocs(collection(db, "users"));
-      let verifiedCount = 0;
-      usersSnapshot.forEach(doc => {
-        if (doc.data().phoneVerified) verifiedCount++;
-      });
-
-      // Fetch Projects
-      const projectsSnapshot = await getDocs(collection(db, "projects"));
-      let premiumCount = 0;
-      let correctionBundlesSold = 0;
-
-      projectsSnapshot.forEach(doc => {
-        const data = doc.data();
-        if (data.isPremium) premiumCount++;
-        if (data.purchasedEditBundles) correctionBundlesSold += data.purchasedEditBundles;
-      });
-
-      // Calculate Financials
-      const premiumRevenue = premiumCount * 54000;
-      const bundleRevenue = correctionBundlesSold * 13000;
-      const totalRev = premiumRevenue + bundleRevenue;
-      
-      // Calculate estimated SMS cost (25 UGX per verified user + assuming some failed attempts)
-      // We multiply verified users by ~1.2 to account for failed SMS attempts taking up budget
-      const estimatedSmsCost = Math.floor(verifiedCount * 1.2 * 25);
-
-      setStats({
-        totalUsers: usersSnapshot.size,
-        verifiedUsers: verifiedCount,
-        totalProjects: projectsSnapshot.size,
-        premiumProjects: premiumCount,
-        totalRevenue: totalRev,
-        smsSpent: estimatedSmsCost,
-      });
-
-    } catch (error) {
-      console.error("Failed to fetch admin data:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  if (!isAuthorized || loading) {
+  if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
         <div className="w-8 h-8 border-4 border-black border-t-transparent rounded-full animate-spin"></div>
+      </div>
+    );
+  }
+
+  if (!isAuthorized) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-gray-50 p-6">
+        <p role="alert" className="max-w-md text-center text-sm text-red-700">
+          {error || "You do not have access to the admin dashboard."}
+        </p>
+        <Link href="/" className="mt-4 text-sm font-bold underline">Return to Etomu</Link>
       </div>
     );
   }

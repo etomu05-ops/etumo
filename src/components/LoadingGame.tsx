@@ -166,7 +166,7 @@ export default function LoadingGame({ featureName, isComplete, onDownloadNow, on
         
         {/* Dynamic Status Text */}
         <p className="text-xs text-gray-500 font-mono h-4 mb-8">
-          > {isComplete ? "Done." : STATUS_MESSAGES[messageIndex]}
+          &gt; {isComplete ? "Done." : STATUS_MESSAGES[messageIndex]}
         </p>
 
         {/* The Memory Matching Game */}

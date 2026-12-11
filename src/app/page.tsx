@@ -114,7 +114,7 @@ export default function Home() {
                   Originality Center <span className="text-[10px] font-bold uppercase tracking-widest text-cyan-600 bg-cyan-50 border border-cyan-100 px-2 py-0.5 rounded-md hidden sm:inline-block">Similarity Repair</span>
                 </h3>
                 <p className="text-sm text-gray-600 font-medium leading-relaxed">
-                  Upload your Turnitin report or flagged text to automatically bypass AI detection and fix similarity matches.
+                  Analyze a Turnitin report or request help revising flagged text. Review suggested edits and verify citations before use.
                 </p>
               </div>
               <div className="shrink-0 text-cyan-500 transition-transform transform group-hover:translate-x-2">

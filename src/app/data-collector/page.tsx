@@ -5,9 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { auth, db } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
-import { doc, updateDoc, collection, query, where, getDocs } from "firebase/firestore";
+import { doc, updateDoc, collection, query, where, getDocs, Timestamp } from "firebase/firestore";
 import LockedDocumentViewer from "@/components/LockedDocumentViewer";
 import PaymentModal from "@/components/PaymentModal";
+import type { PaymentProductId } from "@/lib/payment-products";
 
 interface AnalysisData {
   questionCount: number;
@@ -28,15 +29,16 @@ export default function DataCollectorPage() {
   const [showPreview, setShowPreview] = useState(false);
   const [analysisData, setAnalysisData] = useState<AnalysisData | null>(null);
   const [deadline, setDeadline] = useState<string>(""); // 🚨 ADDED DEADLINE STATE
+  const [paidDeploymentPending, setPaidDeploymentPending] = useState(false);
 
   const [paymentState, setPaymentState] = useState<{
     isActive: boolean;
-    amount: number;
+    productId: PaymentProductId;
     description: string;
     onSuccess: () => void;
   }>({
     isActive: false,
-    amount: 0,
+    productId: "instrument_publish",
     description: "",
     onSuccess: () => {},
   });
@@ -51,6 +53,10 @@ export default function DataCollectorPage() {
 
   const handleAnalyze = async () => {
     if (!selectedFile) return;
+    if (!user) {
+      router.push("/login?redirect=/data-collector");
+      return;
+    }
     setStep("analyzing");
     setErrorMessage(null);
 
@@ -58,8 +64,10 @@ export default function DataCollectorPage() {
     formData.append("file", selectedFile);
 
     try {
+      const idToken = await user.getIdToken();
       const res = await fetch("/api/parse-instrument", {
         method: "POST",
+        headers: { Authorization: `Bearer ${idToken}` },
         body: formData,
       });
 
@@ -82,28 +90,44 @@ export default function DataCollectorPage() {
   };
 
   // 🚨 Extracted binding logic to reuse for both Free and Paid tiers, now saving the deadline!
-  const bindInstrumentToUser = async () => {
-    if (analysisData?.instrumentId && user) {
-      try {
-        await updateDoc(doc(db, "instruments", analysisData.instrumentId), {
-          userId: user.uid,
-          status: "active",
-          deadline: deadline || null // 🚨 SAVES DEADLINE TO DATABASE
-        });
-      } catch (error) {
-        console.error("Failed to link instrument to user:", error);
-      }
+  const bindInstrumentToUser = async (afterConfirmedPayment = false) => {
+    if (!analysisData?.instrumentId || !user) {
+      setErrorMessage("Sign in again before deploying this instrument.");
+      return;
     }
+    try {
+      const deadlineDate = deadline ? new Date(deadline) : null;
+      const deadlineIso = deadlineDate?.toISOString() || null;
+      await updateDoc(doc(db, "instruments", analysisData.instrumentId), {
+        userId: user.uid,
+        status: "active",
+        deadline: deadlineIso,
+        deadlineAt: deadlineDate ? Timestamp.fromDate(deadlineDate) : null,
+      });
+    } catch (error) {
+      console.error("Failed to link instrument to user:", error);
+      setErrorMessage(afterConfirmedPayment
+        ? "Payment was confirmed, but deployment did not finish. Retry deployment without paying again."
+        : "Unable to deploy this instrument. Please retry or contact support.");
+      return;
+    }
+    if (afterConfirmedPayment) setPaidDeploymentPending(false);
     setShowPreview(false); 
     setStep("success"); 
   };
 
   const handlePayment = async () => {
+    setErrorMessage(null);
     // LOGIN WALL: Stop them before payment if they aren't logged in
     if (!user) {
       alert("Please log in or create an account to deploy and track your instrument.");
       // Redirect to your login page, and send them back here after
       router.push("/login?redirect=/data-collector"); 
+      return;
+    }
+
+    if (paidDeploymentPending) {
+      await bindInstrumentToUser(true);
       return;
     }
 
@@ -119,16 +143,19 @@ export default function DataCollectorPage() {
       }
     } catch (err) {
       console.error("Error checking user free tier status", err);
+      setErrorMessage("Unable to check your free instrument allowance. Please try again.");
+      return;
     }
 
     // Otherwise, trigger the paywall
     setPaymentState({
       isActive: true,
-      amount: 10000,
+      productId: "instrument_publish",
       description: "Deploy Digital Instrument Link & Analytics",
       onSuccess: () => {
-        setPaymentState({ isActive: false, amount: 0, description: "", onSuccess: () => {} });
-        bindInstrumentToUser();
+        setPaymentState({ isActive: false, productId: "instrument_publish", description: "", onSuccess: () => {} });
+        setPaidDeploymentPending(true);
+        void bindInstrumentToUser(true);
       }
     });
   };
@@ -147,10 +174,10 @@ export default function DataCollectorPage() {
 
       {paymentState.isActive && (
         <PaymentModal
-          amount={paymentState.amount}
+          productId={paymentState.productId}
           description={paymentState.description}
           onSuccess={paymentState.onSuccess}
-          onCancel={() => setPaymentState({ isActive: false, amount: 0, description: "", onSuccess: () => {} })}
+          onCancel={() => setPaymentState({ isActive: false, productId: "instrument_publish", description: "", onSuccess: () => {} })}
         />
       )}
 

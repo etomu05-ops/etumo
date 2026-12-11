@@ -5,7 +5,8 @@ import { auth, db } from "@/lib/firebase";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { onAuthStateChanged, User } from "firebase/auth";
 import LoadingGame from "./LoadingGame"; 
-import PaymentModal from "./PaymentModal"; // 🚨 Imported the new LivePay modal
+import PaymentModal from "./PaymentModal";
+import type { PaymentProductId } from "@/lib/payment-products";
 
 interface TurnitinData {
   studentName: string;
@@ -54,12 +55,12 @@ export default function OriginalityCenter() {
   // 🚨 NEW: Universal Payment State
   const [paymentState, setPaymentState] = useState<{
     isActive: boolean;
-    amount: number;
+    productId: PaymentProductId;
     description: string;
     onSuccess: () => void;
   }>({
     isActive: false,
-    amount: 0,
+    productId: "originality_text_100",
     description: "",
     onSuccess: () => {},
   });
@@ -231,10 +232,10 @@ export default function OriginalityCenter() {
   const handleUnlockTextPackage = () => {
     setPaymentState({
       isActive: true,
-      amount: 10000, // 10,000 UGX for 100 text removals
+      productId: "originality_text_100",
       description: "Unlock 100 Text Similarity/AI Removals",
       onSuccess: async () => {
-        setPaymentState({ isActive: false, amount: 0, description: "", onSuccess: () => {} });
+        setPaymentState({ isActive: false, productId: "originality_text_100", description: "", onSuccess: () => {} });
         setShowSubscription(false);
         
         // Push usageCount negative to grant exactly 100 new free attempts
@@ -256,10 +257,10 @@ export default function OriginalityCenter() {
 
     setPaymentState({
       isActive: true,
-      amount: 15000, // 🚨 15,000 UGX based on pricing rules
+      productId: "document_remediation",
       description: type === "ai_bypass" ? "Full Document AI Detection Removal" : "Full Document Similarity Remediation",
       onSuccess: () => {
-        setPaymentState({ isActive: false, amount: 0, description: "", onSuccess: () => {} });
+        setPaymentState({ isActive: false, productId: "document_remediation", description: "", onSuccess: () => {} });
         executeDocumentRemediation(type);
       }
     });
@@ -310,10 +311,10 @@ export default function OriginalityCenter() {
       {/* Payment Gateway Overlay */}
       {paymentState.isActive && (
         <PaymentModal
-          amount={paymentState.amount}
+          productId={paymentState.productId}
           description={paymentState.description}
           onSuccess={paymentState.onSuccess}
-          onCancel={() => setPaymentState({ isActive: false, amount: 0, description: "", onSuccess: () => {} })}
+          onCancel={() => setPaymentState({ isActive: false, productId: "originality_text_100", description: "", onSuccess: () => {} })}
         />
       )}
 

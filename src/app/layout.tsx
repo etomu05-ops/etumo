@@ -6,7 +6,6 @@ import Footer from "@/components/Footer";
 // Preserving your dynamic export
 export const dynamic = "force-dynamic";
 
-// 🚨 Added Viewport export to handle mobile scaling and PWA theme colors natively
 export const viewport: Viewport = {
   themeColor: "#000000",
   width: "device-width",
@@ -22,7 +21,7 @@ export const metadata: Metadata = {
   },
   description: "Etomu Research is an AI-powered research workspace that helps students, researchers, and academic writers move from idea to submission-ready documents faster.",
   applicationName: "Etomu Research",
-  keywords: ["Research AI", "Uganda University", "Turnitin bypass", "Dissertation AI", "Data Collection", "Etomu"],
+  keywords: ["Research AI", "Uganda University", "Academic Writing", "Dissertation AI", "Data Collection", "Etomu"],
   authors: [{ name: "Etomu Team" }],
   creator: "Etomu",
   openGraph: {
@@ -55,7 +54,7 @@ export const metadata: Metadata = {
   ],
   apple: "/apple-touch-icon.png",
 },
-  manifest: "/manifest.webmanifest", // Links the PWA settings
+  manifest: "/manifest.webmanifest",
 };
 
 export default function RootLayout({

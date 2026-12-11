@@ -3,43 +3,43 @@ import { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "How to Use Etomu | Step-by-Step Guide",
-  description: "Learn how to claim your free research workspace via SMS, navigate the drafting engine, and unlock clean premium documents for submission.",
+  description: "Learn how to use the Etomu research workspace, review AI-assisted drafts, and export research documents.",
 };
 
 export default function HowToPage() {
   const steps = [
     {
       number: "01",
-      title: "Claim Free Workspace via SMS",
-      description: "Enter your MTN or Airtel number to verify your identity via a 6-digit SMS code. Every student gets one completely free research project. Once in, upload your university's research manual so the AI can extract your exact faculty formatting rules.",
+      title: "Sign In and Create a Workspace",
+      description: "Sign in with email and password or Google, then enter your approved research topic and course. Upload your university's research manual to configure the workspace. Phone verification grants 150 trial credits once per verified phone number; trial credits expire after 14 days.",
       color: "text-[#4285F4]",
       bgColor: "bg-blue-50"
     },
     {
       number: "02",
       title: "Sequential Drafting & Edits",
-      description: "Generate your chapters sequentially (Chapter 1 must be finished before Chapter 2 unlocks). If your supervisor requests changes, paste their comments into the previewer. You get 10 free AI rewriting sessions per project. Need more? Unlock a bundle of 20 extra edits for just 13,000 UGX.",
+      description: "Generate sections in the order shown by the workspace. Review each draft and submit supervisor feedback from the previewer when revisions are needed. The workspace quotes and confirms paid AI operations before use; failed operations release their reserved credits.",
       color: "text-[#EA4335]",
       bgColor: "bg-red-50"
     },
     {
       number: "03",
-      title: "Export: Free vs. Premium",
-      description: "Download your completed project at any time. Free workspaces export fully formatted DOCX files containing Etomu evaluation watermarks. Ready for your final university submission? Unlock a Premium Workspace for a flat 54,000 UGX to export perfectly clean, un-watermarked documents.",
+      title: "Export: Watermarked or Clean",
+      description: "Preview and save your work at no cost. Watermarked draft exports are free for a section or complete document, even at zero credits. Clean DOCX exports use credits: 5 for a section or 15 for the complete document. Credit packages are one-time UGX purchases through MarzPay Mobile Money; Etomu has no recurring subscription.",
       color: "text-[#9333EA]",
       bgColor: "bg-purple-50"
     },
     {
       number: "04",
-      title: "Bypass Turnitin (Originality Center)",
-      description: "If your work gets flagged by the university, head to the Originality Center. You get free daily text snippet rewrites. For heavy flags, upload your raw Turnitin PDF—our engine maps your exact scores and rewrites the entire document to drop AI and Plagiarism metrics to zero (15,000 UGX).",
+      title: "Review Your Research",
+      description: "Check generated material and citations against your sources, supervisor guidance, and institution's academic-integrity requirements. AI output is a draft and does not guarantee grades, approval, or detector scores.",
       color: "text-[#FBBC05]",
       bgColor: "bg-yellow-50"
     },
     {
       number: "05",
       title: "Digitize Fieldwork (Data Collector)",
-      description: "Stop printing paper questionnaires. Upload your approved instrument PDF, and Etomu will map the variables and deploy a mobile-friendly public link for your respondents (10,000 UGX). Watch the data roll into your private dashboard and auto-summarize your Chapter 4!",
+      description: "Sign in, create a questionnaire, share its public collection link, and review submitted responses in the dashboard. Verify that you have permission to collect and process participant data.",
       color: "text-[#34A853]",
       bgColor: "bg-green-50"
     }
@@ -54,7 +54,7 @@ export default function HowToPage() {
           How Etomu Works
         </h1>
         <p className="text-gray-500 font-medium max-w-lg mx-auto leading-relaxed">
-          From an SMS verification to a clean, submission-ready research document in 5 simple steps.
+          From your approved topic to a structured research draft in five steps.
         </p>
       </div>
 
@@ -81,7 +81,7 @@ export default function HowToPage() {
 
         {/* CTA */}
         <div className="mt-16 text-center bg-black rounded-3xl p-10 shadow-xl">
-          <h2 className="text-2xl font-bold text-white mb-4 tracking-tight">Ready to claim your free project?</h2>
+          <h2 className="text-2xl font-bold text-white mb-4 tracking-tight">Start a research workspace</h2>
           <Link href="/workspace" className="inline-block bg-white text-black font-bold py-4 px-8 rounded-xl uppercase tracking-widest text-sm hover:bg-gray-100 transition-colors shadow-md">
             Enter The Workspace
           </Link>

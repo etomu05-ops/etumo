@@ -2,7 +2,7 @@ import { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "Refund Policy | Etomu",
-  description: "Understand Etomu's refund policy regarding AI generation, document exports, and Mobile Money payments.",
+  description: "Understand Etomu's credit and payment review policy for AI operations and document exports.",
 };
 
 export default function RefundsPage() {
@@ -15,7 +15,7 @@ export default function RefundsPage() {
             Refund Policy
           </h1>
           <p className="text-gray-500 font-medium leading-relaxed">
-            Because Etomu relies on high-end AI processing and immediate digital delivery, our refund policy is strict but fair.
+            This policy covers credit-based AI operations, document exports, and one-time UGX credit purchases through MarzPay Mobile Money.
           </p>
         </div>
       </div>
@@ -26,35 +26,36 @@ export default function RefundsPage() {
         <section className="bg-white p-8 rounded-2xl shadow-sm border border-gray-200">
           <h2 className="text-2xl font-bold text-gray-900 mb-4">The General Rule: No Refunds</h2>
           <p className="text-gray-600 leading-relaxed mb-4">
-            Due to the digital nature of Etomu and the hard costs associated with processing text through advanced AI models (API compute costs), <strong className="text-gray-900">all payments are final and non-refundable</strong> once a generation, remediation, or document export process has been initiated.
+            Credits are reserved before a paid operation and charged only after it succeeds; failed operations release their reservation. A completed operation is not refundable merely because its output does not meet a user&apos;s expectations. If a purchase was duplicated or confirmed but credits were not delivered due to a verified technical failure, contact support for a review.
           </p>
           <p className="text-gray-600 leading-relaxed">
-            Prices for document downloads (e.g., UGX 20,000) and Originality Center processing (e.g., UGX 25,000) are clearly displayed before you are asked to confirm the Mobile Money transaction. By clicking proceed, you agree to this charge.
+            The credit amount and service must be displayed before you confirm an operation. Keep any purchase reference and payment confirmation when requesting a review.
           </p>
         </section>
 
         <section>
           <h2 className="text-xl font-bold text-gray-900 mb-4 border-b border-gray-200 pb-2">Exceptions to the Rule</h2>
           <p className="text-gray-600 leading-relaxed mb-4">
-            We will gladly issue a refund or account credit under the following rare technical circumstances:
+            We will review account-credit correction or refund requests under the following technical circumstances:
           </p>
           <ul className="list-disc pl-5 space-y-3 text-gray-600 leading-relaxed">
-            <li><strong className="text-gray-800">Double Charges:</strong> If our payment gateway accidentally charges your Mobile Money account twice for the exact same document export.</li>
-            <li><strong className="text-gray-800">Critical System Failure:</strong> If you paid to export a document or remediate text, the money was deducted, but the Etomu servers crashed and completely failed to deliver your output. (Note: Output that you simply "do not like" does not qualify as a system failure).</li>
+            <li><strong className="text-gray-800">Duplicate Purchase:</strong> If the same credit purchase is confirmed more than once.</li>
+            <li><strong className="text-gray-800">Undelivered Credits:</strong> If payment was confirmed but the purchased credits were not added to your account.</li>
+            <li><strong className="text-gray-800">Failed Operation:</strong> If an operation fails after reserving credits and the reservation was not released or refunded.</li>
           </ul>
         </section>
 
         <section>
           <h2 className="text-xl font-bold text-gray-900 mb-4 border-b border-gray-200 pb-2">Academic Outcomes</h2>
           <p className="text-gray-600 leading-relaxed">
-            We do not issue refunds based on academic outcomes. Etomu provides formatting and structural assistance; we cannot guarantee specific grades, supervisor approvals, or 0% scores on third-party AI detectors. You pay for the computing process, not the university grade.
+            We do not issue refunds based on academic outcomes. Etomu provides research and writing assistance; we cannot guarantee grades, supervisor approvals, or detector scores.
           </p>
         </section>
 
         <section className="bg-gray-100 p-6 rounded-2xl border border-gray-200 mt-8">
           <h3 className="font-bold text-gray-900 mb-2">How to Request a Review</h3>
           <p className="text-sm text-gray-600 mb-4">
-            If you believe you were affected by a technical failure or double charge, please reach out to our support team within 48 hours of the transaction.
+            If you believe you were affected by a technical failure or duplicate charge, contact support with the MarzPay payment reference and relevant details so the transaction can be checked with the payment provider.
           </p>
           <a href="mailto:support@etomu.com" className="inline-block bg-black text-white font-bold py-3 px-6 rounded-lg text-sm hover:bg-gray-800 transition-colors shadow-sm">
             Contact Support

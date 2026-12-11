@@ -14,10 +14,10 @@ export default function AboutPage() {
         <div className="max-w-4xl mx-auto text-center animate-in slide-in-from-bottom-4 fade-in duration-700">
           <h1 className="text-4xl sm:text-5xl font-black text-gray-900 tracking-tighter mb-6">
             Research is hard. <br className="hidden sm:block" />
-            <span className="text-[#4285F4]">Formatting shouldn't be.</span>
+            <span className="text-[#4285F4]">Formatting shouldn&apos;t be.</span>
           </h1>
           <p className="text-lg text-gray-600 font-medium max-w-2xl mx-auto leading-relaxed">
-            Etomu was built to solve a simple problem: students and researchers spend too much time fighting with document formatting, originality scores, and writer's block, and not enough time actually researching.
+            Etomu was built to solve a simple problem: students and researchers spend too much time fighting with document formatting, originality scores, and writer&apos;s block, and not enough time actually researching.
           </p>
         </div>
       </div>
@@ -48,7 +48,7 @@ export default function AboutPage() {
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
             </div>
             <h3 className="font-bold text-gray-900 mb-2">Integrity</h3>
-            <p className="text-sm text-gray-500">Built-in remediation tools to help you maintain originality and bypass AI detectors ethically.</p>
+            <p className="text-sm text-gray-500">Document analysis and revision tools to support careful, original academic writing.</p>
           </div>
           <div className="bg-white p-6 border border-gray-200 rounded-2xl shadow-sm">
             <div className="w-10 h-10 bg-purple-50 text-[#9333EA] rounded-full flex items-center justify-center mb-4">

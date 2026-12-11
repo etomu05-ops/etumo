@@ -1,7 +1,8 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { NextResponse } from "next/server";
-import { db } from "@/lib/firebase";
-import { collection, addDoc } from "firebase/firestore";
+import { FieldValue } from "firebase-admin/firestore";
+import { getAdminDb } from "@/lib/firebase-admin";
+import { getAuthenticatedUserId } from "@/lib/server-auth";
 
 // Initialize AI without binding a specific model globally
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
@@ -57,11 +58,18 @@ const cascade = [
 
 export async function POST(req: Request) {
   try {
+    const userId = await getAuthenticatedUserId(req);
+    if (!userId) {
+      return NextResponse.json({ error: "Sign in before digitizing a research instrument." }, { status: 401 });
+    }
     const formData = await req.formData();
-    const file = formData.get("file") as File;
+    const file = formData.get("file");
 
-    if (!file) {
+    if (!file || typeof file === "string") {
       return NextResponse.json({ error: "No file uploaded." }, { status: 400 });
+    }
+    if (file.size < 1 || file.size > 10 * 1024 * 1024) {
+      return NextResponse.json({ error: "Research instruments must be between 1 byte and 10 MB." }, { status: 413 });
     }
 
     const mimeType = file.type;
@@ -126,13 +134,29 @@ export async function POST(req: Request) {
       );
     }
 
+    const questionCount = extractedData.questionCount;
+    const sectionCount = extractedData.sectionCount;
+    const previewText = extractedData.previewText;
+    if (
+      !Number.isSafeInteger(questionCount) || questionCount < 1 || questionCount > 100 ||
+      !Number.isSafeInteger(sectionCount) || sectionCount < 1 || sectionCount > 50 ||
+      typeof previewText !== "string" || !previewText.trim() || previewText.length > 50_000
+    ) {
+      return NextResponse.json(
+        { error: "The document did not produce a valid questionnaire with 1-100 questions and readable text." },
+        { status: 422 }
+      );
+    }
+
     // Generate a unique ID and save a draft to the database
-    const instrumentRef = await addDoc(collection(db, "instruments"), {
+    const instrumentRef = await getAdminDb().collection("instruments").add({
+      createdByUid: userId,
+      userId: null,
       status: "pending_payment",
-      questionCount: extractedData.questionCount || 0,
-      sectionCount: extractedData.sectionCount || 0,
-      previewText: extractedData.previewText || "",
-      createdAt: new Date().toISOString()
+      questionCount,
+      sectionCount,
+      previewText,
+      createdAt: FieldValue.serverTimestamp(),
     });
 
     return NextResponse.json({ 

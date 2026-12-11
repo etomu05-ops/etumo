@@ -1,442 +1,349 @@
+import { createHash } from "crypto";
 import { NextResponse } from "next/server";
 import * as docx from "docx";
-import { db } from "@/lib/firebase"; 
-import { doc, getDoc } from "firebase/firestore";
+import { getAdminDb } from "@/lib/firebase-admin";
+import { getSafeFormattingRules } from "@/lib/guidelines-profile";
+import { normalizeDocumentSettings } from "@/lib/document-settings";
+import { getAuthenticatedUserId } from "@/lib/server-auth";
+import { plainTextToEditorDocument } from "@/lib/editor-content";
+import { TiptapDocxConversionError, tiptapToDocx } from "@/lib/tiptapToDocx";
+import {
+  CreditLedgerError,
+  getCreditBalance,
+  releaseCredits,
+  reserveCredits,
+  settleCredits,
+} from "@/lib/credits";
+import { CREDIT_PACKAGES, OPERATION_TARIFFS } from "@/lib/pricing";
+import type { GuidelinesFormattingRules } from "@/types";
+
+interface ExportSection {
+  key: string;
+  text: string;
+  contentJson?: unknown;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 export async function POST(req: Request) {
+  let reservationId: string | null = null;
+  let settled = false;
+  let userId: string | null = null;
+  let documentFormatting: GuidelinesFormattingRules = {};
+  let documentSettings = normalizeDocumentSettings(null);
+
   try {
-    const body = await req.json();
-    const { projectId, chapterKey, isFullDocument, structure, rawText, rawTitle, isWatermarked } = body;
+    const body: unknown = await req.json();
+    if (!isRecord(body)) {
+      return NextResponse.json({ error: "A valid export request is required." }, { status: 400 });
+    }
 
-    // We will establish the true premium status later in the DB check
-    let applyWatermark = isWatermarked === true; 
+    const {
+      projectId,
+      chapterKey,
+      isFullDocument,
+      rawText,
+      rawTitle,
+      mode = "watermarked",
+    } = body;
+    if (mode !== "watermarked" && mode !== "clean") {
+      return NextResponse.json({ error: "Export mode must be 'watermarked' or 'clean'." }, { status: 400 });
+    }
+    if (rawTitle !== undefined && (typeof rawTitle !== "string" || rawTitle.length > 200)) {
+      return NextResponse.json({ error: "Document title must be 200 characters or fewer." }, { status: 400 });
+    }
 
-    const parseInlineText = (text: string, forceBold: boolean = false): docx.TextRun[] => {
-      const runs: docx.TextRun[] = [];
-      let currentIdx = 0;
-      const regex = /(\*\*.*?\*\*|\*.*?\*)/g;
-      let match;
+    userId = await getAuthenticatedUserId(req);
+    if (!userId) {
+      return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+    }
 
-      while ((match = regex.exec(text)) !== null) {
-        if (match.index > currentIdx) {
-          runs.push(new docx.TextRun({ text: text.substring(currentIdx, match.index), size: 24, font: "Times New Roman", bold: forceBold }));
-        }
+    let applyWatermark = mode === "watermarked";
+    let sections: ExportSection[] = [];
 
-        const matchedText = match[0];
-        if (matchedText.startsWith("**")) {
-          runs.push(new docx.TextRun({ text: matchedText.slice(2, -2), bold: true, size: 24, font: "Times New Roman" }));
-        } else if (matchedText.startsWith("*")) {
-          runs.push(new docx.TextRun({ text: matchedText.slice(1, -1), italics: true, size: 24, font: "Times New Roman", bold: forceBold }));
-        }
-        currentIdx = regex.lastIndex;
+    if (rawText !== undefined) {
+      if (typeof rawText !== "string" || !rawText.trim() || rawText.length > 1_000_000) {
+        return NextResponse.json({ error: "Document text must contain 1 to 1,000,000 characters." }, { status: 400 });
       }
 
-      if (currentIdx < text.length) {
-        runs.push(new docx.TextRun({ text: text.substring(currentIdx), size: 24, font: "Times New Roman", bold: forceBold }));
-      }
-      return runs;
-    };
-
-    const pageBreakTriggers = [
-      "DECLARATION", "APPROVAL", "DEDICATION", "ACKNOWLEDGEMENT", "ACKNOWLEDGEMENTS",
-      "ABSTRACT", "TABLE OF CONTENTS", "LIST OF TABLES", "LIST OF FIGURES", 
-      "LIST OF ACRONYMS", "LIST OF ABBREVIATIONS"
-    ];
-
-    const processTextToElements = (rawString: string) => {
-      let cleanContent = rawString
-        .replace(/&nbsp;/gi, ' ') 
-        .replace(/<br\s*\/?>/gi, '\n')
-        .replace(/<\/p>/gi, '\n\n')
-        .replace(/<\/div>/gi, '\n')
-        .replace(/<h[1-6][^>]*>/gi, '\n# ')
-        .replace(/<\/h[1-6]>/gi, '\n')
-        .replace(/<(b|strong)[^>]*>/gi, '**')
-        .replace(/<\/(b|strong)>/gi, '**')
-        .replace(/<[^>]+>/g, ''); 
-
-      const normalizedText = cleanContent.replace(/\n{3,}/g, '\n\n');
-      const lines = normalizedText.split("\n");
-      const elements: (docx.Paragraph | docx.Table)[] = [];
-
-      let inTable = false;
-      let tableRowsData: string[][] = [];
-      let consecutiveEmptyLines = 0;
-      
-      let inTOC = false;
-      let pendingTocText = "";
-
-      const createTocRow = (leftText: string, pageNumber: string) => {
-        const isChapter = leftText.toUpperCase().includes("CHAPTER");
-        return new docx.Paragraph({
-          children: [
-            ...parseInlineText(leftText, isChapter),
-            new docx.TextRun({ text: "\t" + pageNumber, size: 24, font: "Times New Roman", bold: isChapter })
-          ],
-          tabStops: [{ type: docx.TabStopPosition.RIGHT, position: 9000, leader: docx.LeaderType.DOT }],
-          spacing: { before: isChapter ? 120 : 0, after: 60 } 
+      sections = [{ key: "document", text: rawText }];
+      if (mode === "clean") {
+        const idempotencyKey = req.headers.get("Idempotency-Key");
+        if (!idempotencyKey) {
+          return NextResponse.json({ error: "Idempotency-Key header is required." }, { status: 400 });
+        }
+        const contentHash = createHash("sha256").update(rawText).digest("hex");
+        const reservation = await reserveCredits({
+          userId,
+          amount: OPERATION_TARIFFS.cleanFullDocumentExport,
+          operation: `clean-raw-document:${contentHash}`,
+          idempotencyKey,
         });
-      };
-
-      const flushTable = () => {
-        if (tableRowsData.length > 0) {
-          const table = new docx.Table({
-            width: { size: 100, type: docx.WidthType.PERCENTAGE }, 
-            rows: tableRowsData.map((row, rowIndex) => {
-              const isHeader = rowIndex === 0;
-              return new docx.TableRow({
-                children: row.map(cellText => {
-                  return new docx.TableCell({
-                    margins: { top: 100, bottom: 100, left: 100, right: 100 },
-                    shading: isHeader ? { fill: "F3F4F6", type: docx.ShadingType.CLEAR, color: "auto" } : undefined,
-                    children: [
-                      new docx.Paragraph({
-                        children: parseInlineText(cellText, isHeader),
-                        alignment: isHeader ? docx.AlignmentType.CENTER : docx.AlignmentType.LEFT,
-                        spacing: { after: 0, line: 240 },
-                      })
-                    ]
-                  });
-                })
-              });
-            })
-          });
-          elements.push(table);
-          elements.push(new docx.Paragraph({ text: "", spacing: { after: 200 } }));
-        }
-        inTable = false;
-        tableRowsData = [];
-      };
-
-      for (let i = 0; i < lines.length; i++) {
-        const trimmed = lines[i].trim();
-        const cleanLineToMatch = trimmed.toUpperCase().replace(/[^A-Z0-9 ]/g, '').trim();
-
-        if (cleanLineToMatch === "PRELIMINARY PAGES" || cleanLineToMatch === "APPENDICES") continue;
-
-        const isChapterHeading = cleanLineToMatch.startsWith("CHAPTER ") && cleanLineToMatch.length < 60 && !/ [0-9IVXLC]+$/.test(cleanLineToMatch);
-        const isTrigger = pageBreakTriggers.includes(cleanLineToMatch);
-
-        if (inTOC && (isTrigger || isChapterHeading) && !["TABLE OF CONTENTS", "LIST OF TABLES", "LIST OF FIGURES"].includes(cleanLineToMatch)) {
-            inTOC = false;
-            pendingTocText = ""; 
-        }
-
-        if (isTrigger || isChapterHeading) {
-          if (inTable) flushTable();
-          consecutiveEmptyLines = 0;
-          if (elements.length > 0) {
-            elements.push(new docx.Paragraph({ text: "", pageBreakBefore: true }));
-          }
-          
-          if (["TABLE OF CONTENTS", "LIST OF TABLES", "LIST OF FIGURES"].includes(cleanLineToMatch)) {
-              inTOC = true;
-          }
-
-          elements.push(
-            new docx.Paragraph({
-              text: trimmed.replace(/[*#|]/g, '').trim().toUpperCase(),
-              heading: docx.HeadingLevel.HEADING_1,
-              alignment: docx.AlignmentType.CENTER,
-              spacing: { before: 400, after: 400 },
-            })
-          );
-          continue;
-        }
-
-        if (inTOC) {
-          let tocTrimmed = trimmed.replace(/\|/g, '').trim(); 
-          if (tocTrimmed === "") continue;
-          if (/^[\.\-\_]+$/.test(tocTrimmed)) continue; 
-          if (tocTrimmed.match(/^[:\-\s]+$/)) continue; 
-
-          if (/^[0-9ivxlc]+$/i.test(tocTrimmed)) {
-              if (pendingTocText) {
-                  elements.push(createTocRow(pendingTocText, tocTrimmed));
-                  pendingTocText = "";
-              }
-              continue;
-          }
-
-          const tocInlineMatch = tocTrimmed.match(/^(.*?)(?:\.{2,}|\s+)([0-9ivxlc]+)$/i);
-          if (tocInlineMatch) {
-             let left = tocInlineMatch[1].trim();
-             let right = tocInlineMatch[2].trim();
-             if (left) {
-                elements.push(createTocRow(left, right));
-                pendingTocText = "";
-                continue;
-             }
-          }
-
-          if (pendingTocText) {
-              pendingTocText += " " + tocTrimmed;
+        reservationId = reservation.reservationId;
+        if (!reservation.isNew) {
+          if (reservation.status === "settled") {
+            settled = true;
           } else {
-              pendingTocText = tocTrimmed;
+            return NextResponse.json(
+              { error: "This operation is already in progress. Retry with the same idempotency key." },
+              { status: 409 }
+            );
           }
-          continue;
         }
-
-        if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
-          inTable = true;
-          consecutiveEmptyLines = 0;
-          if (trimmed.match(/^\|[\s\-\|:]+\|$/)) continue;
-          const cells = trimmed.split("|").slice(1, -1).map(c => c.trim());
-          tableRowsData.push(cells);
-          continue;
-        } else if (inTable) {
-          flushTable();
-        }
-
-        if (trimmed === "") {
-          consecutiveEmptyLines++;
-          if (consecutiveEmptyLines <= 2) {
-             elements.push(new docx.Paragraph({ text: "", spacing: { after: 120 } }));
-          }
-          continue;
-        }
-        consecutiveEmptyLines = 0;
-
-        if (trimmed.includes("[INSERT CONCEPTUAL FRAMEWORK DIAGRAM HERE]")) {
-           elements.push(
-            new docx.Paragraph({
-              children: [
-                new docx.TextRun({ text: "[INSERT CONCEPTUAL FRAMEWORK DIAGRAM HERE]", bold: true, color: "D97706", size: 24, font: "Times New Roman" })
-              ],
-              alignment: docx.AlignmentType.CENTER,
-              spacing: { before: 400, after: 400 },
-            })
-          );
-          continue;
-        }
-
-        const headerMatch = trimmed.match(/^(#{1,6})\s+(.*)/);
-        if (headerMatch) {
-          const level = headerMatch[1].length;
-          const contentText = headerMatch[2].replace(/\*/g, ""); 
-          
-          let headingLevel;
-          let alignment = docx.AlignmentType.LEFT;
-          
-          if (level === 1) { headingLevel = docx.HeadingLevel.HEADING_1; alignment = docx.AlignmentType.CENTER; }
-          else if (level === 2) { headingLevel = docx.HeadingLevel.HEADING_2; alignment = docx.AlignmentType.CENTER; }
-          else if (level === 3) { headingLevel = docx.HeadingLevel.HEADING_3; }
-          else { headingLevel = docx.HeadingLevel.HEADING_4; }
-
-          elements.push(
-            new docx.Paragraph({
-              text: contentText,
-              heading: headingLevel,
-              alignment: alignment,
-              spacing: { before: 200, after: 120 },
-            })
-          );
-          continue;
-        }
-
-        if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-          elements.push(new docx.Paragraph({
-            children: parseInlineText(trimmed, true), 
-            alignment: docx.AlignmentType.CENTER,
-            spacing: { after: 200 }
-          }));
-          continue;
-        }
-
-        const isBullet = /^[\*\-]\s+(.*)/.exec(trimmed);
-        let contentText = trimmed;
-        let bulletInfo = undefined;
-
-        if (isBullet) {
-           contentText = isBullet[1];
-           bulletInfo = { level: 0 };
-        }
-
-        const paraOptions: any = {
-          children: parseInlineText(contentText),
-          spacing: { after: 120, line: 360 }, 
-          alignment: docx.AlignmentType.JUSTIFIED,
-        };
-
-        if (bulletInfo) {
-            paraOptions.bullet = bulletInfo;
-            paraOptions.alignment = docx.AlignmentType.LEFT;
-        }
-
-        elements.push(new docx.Paragraph(paraOptions));
+      }
+    } else {
+      if (
+        typeof projectId !== "string" ||
+        !projectId.trim() ||
+        projectId.includes("/") ||
+        typeof chapterKey !== "string" ||
+        !/^[A-Za-z0-9_-]+$/.test(chapterKey) ||
+        typeof isFullDocument !== "boolean"
+      ) {
+        return NextResponse.json({ error: "Missing required export fields." }, { status: 400 });
       }
 
-      if (inTable) flushTable();
-      return elements;
-    };
+      const projectRef = getAdminDb().collection("projects").doc(projectId);
+      const projectSnapshot = await projectRef.get();
+      if (!projectSnapshot.exists) {
+        return NextResponse.json({ error: "Project not found." }, { status: 404 });
+      }
 
-    // --- WATERMARK & FOOTER ENGINE ---
-    const createHeader = () => {
-      // Clean document for paid users
-      if (!applyWatermark) return undefined; 
-      
-      return new docx.Header({
-        children: [
-          new docx.Paragraph({
-            alignment: docx.AlignmentType.CENTER,
-            children: [
-              new docx.TextRun({ 
-                text: "⚠️ ETOMU.COM FREE EVALUATION COPY ⚠️", 
-                color: "D97706", // Amber branding
-                bold: true, 
-                size: 22, 
-                font: "Arial" 
-              })
-            ]
-          })
-        ]
+      const project = projectSnapshot.data()!;
+      if (project.userId !== userId && project.ownerId !== userId) {
+        return NextResponse.json({ error: "You do not have access to this project." }, { status: 403 });
+      }
+
+      documentFormatting = getSafeFormattingRules(project.guidelinesProfile?.formattingRules) || {};
+      documentSettings = normalizeDocumentSettings(project.documentSettings);
+      const content = isRecord(project.content) ? project.content : {};
+      const profileSections = Array.isArray(project.guidelinesProfile?.sections)
+        ? project.guidelinesProfile.sections.map((section: { id: string }) => ({ key: section.id }))
+        : null;
+      const legacySections = Array.isArray(project.guidelines?.structure)
+        ? project.guidelines.structure.map((section: { key: string }) => ({ key: section.key }))
+        : null;
+      const exportStructure = profileSections?.length
+        ? profileSections
+        : legacySections?.length
+          ? legacySections
+          : Object.keys(content).map((key) => ({ key }));
+      const sectionKeys = isFullDocument
+        ? exportStructure.map(({ key }: { key: string }) => key).filter((key: string) => key !== "guidelines")
+        : [chapterKey];
+
+      if (
+        isFullDocument &&
+        !Object.values(content).some((value) => typeof value === "string" && value.trim())
+      ) {
+        return NextResponse.json({ error: "There is no document content to export." }, { status: 404 });
+      }
+
+      const sectionSnapshots = await Promise.all(
+        sectionKeys.map((key: string) => projectRef.collection("sections").doc(key).get())
+      );
+      sections = sectionKeys.flatMap((key: string, index: number) => {
+        const text = content[key];
+        if (typeof text !== "string" || !text.trim()) return [];
+        return [{
+          key,
+          text,
+          contentJson: sectionSnapshots[index].data()?.contentJson,
+        }];
       });
-    };
-
-    const createFooter = () => new docx.Footer({
-      children: [
-        new docx.Paragraph({
-          alignment: docx.AlignmentType.CENTER,
-          children: [
-            ...(applyWatermark ? [
-              new docx.TextRun({ 
-                text: "ETOMU.COM FREE EVALUATION COPY - ", 
-                color: "D97706", 
-                bold: true, 
-                size: 20, 
-                font: "Arial" 
-              })
-            ] : []),
-            new docx.TextRun({
-              children: [docx.PageNumber.CURRENT],
-              font: "Times New Roman",
-              size: 24, 
-            })
-          ]
-        })
-      ]
-    });
-
-    const prelimChildren: (docx.Paragraph | docx.Table)[] = [];
-    const chapterChildren: (docx.Paragraph | docx.Table)[] = [];
-    const docSections: docx.ISectionOptions[] = [];
-
-    if (rawText) {
-      if (rawTitle) {
-        prelimChildren.push(
-          new docx.Paragraph({
-            children: [new docx.TextRun({ text: rawTitle.toUpperCase(), bold: true, size: 32, font: "Times New Roman" })],
-            alignment: docx.AlignmentType.CENTER,
-            spacing: { after: 800 },
-          })
-        );
-      }
-      
-      const chapMatch = rawText.match(/^(#{1,3}\s*)?CHAPTER\s+/mi);
-      if (chapMatch && chapMatch.index !== undefined && chapMatch.index > 0) {
-        const pText = rawText.substring(0, chapMatch.index);
-        const cText = rawText.substring(chapMatch.index);
-        prelimChildren.push(...processTextToElements(pText));
-        chapterChildren.push(...processTextToElements(cText));
-      } else {
-        chapterChildren.push(...processTextToElements(rawText));
-      }
-    } 
-    else {
-      if (!projectId || !chapterKey || !structure) {
-        return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
+      if (!sections.length) {
+        return NextResponse.json({ error: "No document content is available to export." }, { status: 404 });
       }
 
-      // SECURITY DB CHECK: Verify Premium Status directly from Firestore
-      const docRef = doc(db, "projects", projectId);
-      const docSnap = await getDoc(docRef);
-
-      if (!docSnap.exists()) return NextResponse.json({ error: "Project not found" }, { status: 404 });
-
-      const contentData = docSnap.data().content || {};
-      const isPremium = docSnap.data().isPremium === true;
-
-      // Force watermark on Free Tier regardless of what the client payload requested
-      if (!isPremium) {
-        applyWatermark = true;
-      } else {
-        applyWatermark = false; // Force clean output for Premium
-      }
-
-      if (isFullDocument) {
-        structure.forEach((chapter: any) => {
-          if (chapter.key === "guidelines") return;
-          const chapterText = contentData[chapter.key];
-          
-          if (chapterText) {
-            const elements = processTextToElements(chapterText);
-            if (chapter.key === "preliminaryPages") {
-              prelimChildren.push(...elements);
-            } else {
-              if (chapterChildren.length > 0) {
-                chapterChildren.push(new docx.Paragraph({ text: "", pageBreakBefore: true }));
-              }
-              chapterChildren.push(...elements);
-            }
-          }
+      const cleanExport = mode === "clean";
+      if (cleanExport) {
+        const idempotencyKey = req.headers.get("Idempotency-Key");
+        if (!idempotencyKey) {
+          return NextResponse.json({ error: "Idempotency-Key header is required." }, { status: 400 });
+        }
+        const contentHash = createHash("sha256")
+          .update(JSON.stringify(isFullDocument ? content : content[chapterKey]))
+          .digest("hex");
+        const amount = isFullDocument
+          ? OPERATION_TARIFFS.cleanFullDocumentExport
+          : OPERATION_TARIFFS.cleanSingleSectionExport;
+        const operation = isFullDocument
+          ? `clean-full-export:${projectId}:${contentHash}`
+          : `clean-section-export:${projectId}:${chapterKey}:${contentHash}`;
+        const reservation = await reserveCredits({
+          userId,
+          amount,
+          operation,
+          idempotencyKey,
         });
-      } else {
-        const singleChapterText = contentData[chapterKey];
-        if (!singleChapterText) return NextResponse.json({ error: "Chapter content not found" }, { status: 404 });
-        
-        if (chapterKey === "preliminaryPages") {
-          prelimChildren.push(...processTextToElements(singleChapterText));
-        } else {
-          chapterChildren.push(...processTextToElements(singleChapterText));
+        reservationId = reservation.reservationId;
+        if (!reservation.isNew) {
+          if (reservation.status === "settled") {
+            settled = true;
+          } else {
+            return NextResponse.json(
+              { error: "This operation is already in progress. Retry with the same idempotency key." },
+              { status: 409 }
+            );
+          }
         }
       }
     }
 
-    if (prelimChildren.length > 0) {
-      docSections.push({
-        properties: {
-          page: {
-            pageNumbers: { start: 1, formatType: docx.NumberFormat.LOWER_ROMAN },
-          },
-          titlePage: true, 
-        },
-        headers: { default: createHeader() }, 
-        footers: { default: createFooter() }, 
-        children: prelimChildren,
-      });
+    const children: Array<docx.Paragraph | docx.Table> = [];
+    if (typeof rawTitle === "string" && rawTitle.trim()) {
+      children.push(new docx.Paragraph({
+        children: [new docx.TextRun({ text: rawTitle.trim(), bold: true })],
+        heading: docx.HeadingLevel.TITLE,
+      }));
     }
 
-    if (chapterChildren.length > 0) {
-      docSections.push({
-        properties: {
-          page: {
-            pageNumbers: { start: 1, formatType: docx.NumberFormat.DECIMAL },
-          },
-        },
-        headers: { default: createHeader() }, 
-        footers: { default: createFooter() }, 
-        children: chapterChildren,
-      });
+    let appendedSections = 0;
+    for (const section of sections) {
+      const blocks = await tiptapToDocx(
+        section.contentJson || plainTextToEditorDocument(section.text),
+        { formatting: documentFormatting }
+      );
+      if (blocks.length > 0 && appendedSections > 0) {
+        children.push(new docx.Paragraph({ text: "", pageBreakBefore: true }));
+      }
+      children.push(...blocks);
+      if (blocks.length > 0) appendedSections += 1;
+    }
+    if (!children.length) {
+      return NextResponse.json({ error: "No document content is available to export." }, { status: 404 });
     }
 
-    const document = new docx.Document({
-      creator: "Etomu Engine",
-      title: rawTitle || "Research Document",
-      sections: docSections,
-    });
+    const headerParagraphs: docx.Paragraph[] = [];
+    if (applyWatermark) {
+      headerParagraphs.push(new docx.Paragraph({
+        alignment: docx.AlignmentType.CENTER,
+        children: [new docx.TextRun({
+              text: "ETOMU.COM FREE EVALUATION COPY",
+              color: "D97706",
+              bold: true,
+              size: 22,
+              font: "Arial",
+        })],
+      }));
+    }
+    if (documentSettings.headerText) {
+      headerParagraphs.push(new docx.Paragraph({
+        alignment: docx.AlignmentType.CENTER,
+        children: [new docx.TextRun({
+          text: documentSettings.headerText,
+          ...(documentFormatting.fontFamily && { font: documentFormatting.fontFamily }),
+          ...(documentFormatting.fontSizePt !== undefined && {
+            size: Math.round(documentFormatting.fontSizePt * 2),
+          }),
+        })],
+      }));
+    }
+    const header = headerParagraphs.length
+      ? new docx.Header({ children: headerParagraphs })
+      : undefined;
+    const footerRuns: docx.TextRun[] = [];
+    if (applyWatermark) {
+      footerRuns.push(new docx.TextRun({
+        text: "ETOMU.COM FREE EVALUATION COPY · ",
+        color: "D97706",
+        bold: true,
+        size: 20,
+        font: "Arial",
+      }));
+    }
+    if (documentSettings.footerText) {
+      footerRuns.push(new docx.TextRun({
+        text: `${footerRuns.length ? " " : ""}${documentSettings.footerText}`,
+        ...(documentFormatting.fontFamily && { font: documentFormatting.fontFamily }),
+        ...(documentFormatting.fontSizePt !== undefined && {
+          size: Math.round(documentFormatting.fontSizePt * 2),
+        }),
+      }));
+    }
+    if (documentSettings.showPageNumbers) {
+      footerRuns.push(new docx.TextRun({
+        children: [docx.PageNumber.CURRENT],
+        ...(documentFormatting.fontFamily && { font: documentFormatting.fontFamily }),
+        ...(documentFormatting.fontSizePt !== undefined && {
+          size: Math.round(documentFormatting.fontSizePt * 2),
+        }),
+      }));
+    }
+    const footer = footerRuns.length
+      ? new docx.Footer({
+          children: [new docx.Paragraph({ alignment: docx.AlignmentType.CENTER, children: footerRuns })],
+        })
+      : undefined;
 
-    const buffer = await docx.Packer.toBuffer(document);
+    const margins = documentFormatting.marginsInches;
+    const buffer = await docx.Packer.toBuffer(new docx.Document({
+      creator: "Etomu Research",
+      title: typeof rawTitle === "string" && rawTitle.trim() ? rawTitle.trim() : "Research Document",
+      sections: [{
+        properties: {
+          page: {
+            ...(margins && {
+              margin: {
+                ...(margins.top !== undefined && { top: Math.round(margins.top * 1440) }),
+                ...(margins.right !== undefined && { right: Math.round(margins.right * 1440) }),
+                ...(margins.bottom !== undefined && { bottom: Math.round(margins.bottom * 1440) }),
+                ...(margins.left !== undefined && { left: Math.round(margins.left * 1440) }),
+              },
+            }),
+            ...(documentSettings.showPageNumbers && {
+              pageNumbers: {
+                start: documentSettings.pageNumberStart,
+                formatType: docx.NumberFormat.DECIMAL,
+              },
+            }),
+          },
+        },
+        ...(header && { headers: { default: header } }),
+        ...(footer && { footers: { default: footer } }),
+        children,
+      }],
+    }));
 
-    return new NextResponse(buffer, {
+    if (reservationId && !settled) {
+      await settleCredits(userId, reservationId, { exported: true });
+      settled = true;
+    }
+    const balances = await getCreditBalance(userId);
+    return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {
         "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "Content-Disposition": `attachment; filename="Etomu_Research_Document.docx"`,
+        "Content-Disposition": 'attachment; filename="Etomu_Research_Document.docx"',
+        "X-Credit-Balance": String(balances.creditBalance),
       },
     });
-
   } catch (error) {
     console.error("Export API Error:", error);
+    if (reservationId && userId && !settled) {
+      try {
+        await releaseCredits(userId, reservationId);
+      } catch (releaseError) {
+        console.error("Failed to release export credits:", releaseError);
+      }
+    }
+    if (error instanceof CreditLedgerError) {
+      const status = error.code === "INSUFFICIENT_CREDITS" ? 402
+        : error.code === "TERMS_REQUIRED" ? 403
+          : error.code === "IDEMPOTENCY_CONFLICT" || error.code === "RESERVATION_CLOSED" ? 409
+            : 400;
+      return NextResponse.json({
+        code: error.code,
+        error: error.message,
+        ...(error.code === "INSUFFICIENT_CREDITS" && { packages: CREDIT_PACKAGES }),
+        ...error.details,
+      }, { status });
+    }
+    if (error instanceof TiptapDocxConversionError) {
+      return NextResponse.json({ error: error.message }, { status: 422 });
+    }
     return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
   }
 }
