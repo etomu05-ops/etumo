@@ -71,7 +71,7 @@ export default function Header() {
         className="w-10 h-10 object-contain"
       />
 
-      <div className="flex items-baseline gap-2">
+      <div className="flex items-baseline gap-1.5">
         <span className="text-3xl sm:text-4xl font-black tracking-tighter leading-none lowercase">
           <span className="text-[#4285F4]">e</span>
           <span className="text-[#EA4335]">t</span>
@@ -80,7 +80,7 @@ export default function Header() {
           <span className="text-[#9333EA]">u</span>
         </span>
 
-        <span className="text-lg sm:text-xl font-semibold tracking-tight text-slate-700 dark:text-slate-300">
+        <span className="bg-gradient-to-r from-[#b45309] via-[#7e22ce] to-[#1d4ed8] bg-clip-text font-serif text-lg font-bold italic tracking-wide text-transparent sm:text-xl">
           Research
         </span>
       </div>

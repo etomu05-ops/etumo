@@ -16,17 +16,17 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL("https://research.etomu.com"),
   title: {
-    default: "Etomu Research | Where research gets done.",
+    default: "Etomu Research | Plan, write, and format your research.",
     template: "%s | Etomu Research",
   },
-  description: "Etomu Research is an AI-powered research workspace that helps students, researchers, and academic writers move from idea to submission-ready documents faster.",
+  description: "Plan your research, draft and edit chapters around university guidelines, collect questionnaire responses, and export your work as a Word document.",
   applicationName: "Etomu Research",
   keywords: ["Research AI", "Uganda University", "Academic Writing", "Dissertation AI", "Data Collection", "Etomu"],
   authors: [{ name: "Etomu Team" }],
   creator: "Etomu",
   openGraph: {
-    title: "Etomu Research | Where research gets done.",
-    description: "Etomu Research is an AI-powered research workspace that helps students, researchers, and academic writers move from idea to submission-ready documents faster.",
+    title: "Etomu Research | Plan, write, and format your research.",
+    description: "Plan your research, draft and edit chapters around university guidelines, collect questionnaire responses, and export your work as a Word document.",
     url: "https://research.etomu.com",
     siteName: "Etomu Research",
     type: "website",
@@ -42,8 +42,8 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Etomu Research | Where research gets done.",
-    description: "Etomu Research is an AI-powered research workspace that helps students, researchers, and academic writers move from idea to submission-ready documents faster.",
+    title: "Etomu Research | Plan, write, and format your research.",
+    description: "Plan your research, draft and edit chapters around university guidelines, collect questionnaire responses, and export your work as a Word document.",
     images: ["/og-image.png"],
   },
   icons: {

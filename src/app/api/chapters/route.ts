@@ -234,6 +234,7 @@ export async function POST(req: Request) {
       transaction.update(projectRef, {
         [`content.${chapterKey}`]: generatedText,
         progress: FieldValue.increment(5),
+        updatedAt: FieldValue.serverTimestamp(),
       });
     }, getGeminiUsageLog(modelName, result.response.usageMetadata));
     settled = true;

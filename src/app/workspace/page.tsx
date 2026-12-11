@@ -305,6 +305,7 @@ function WorkspaceContent() {
     setSetupError(null);
 
     try {
+      const createdAt = new Date().toISOString();
       const docRef = await addDoc(collection(db, "projects"), {
         topic: customTopic.trim(),
         course: course || "General",
@@ -312,7 +313,8 @@ function WorkspaceContent() {
         progress: 10,
         content: {},
         userId: auth.currentUser.uid,
-        createdAt: new Date().toISOString(),
+        createdAt,
+        updatedAt: createdAt,
       });
       router.push(`/workspace?id=${docRef.id}`);
     } catch (err) {

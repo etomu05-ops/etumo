@@ -1,27 +1,110 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import AuthModal from "@/components/AuthModal";
-import { auth } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
+import { collection, getDocs, query, Timestamp, where } from "firebase/firestore";
+import AuthModal from "@/components/AuthModal";
+import { auth, db } from "@/lib/firebase";
+
+interface ResearchProject {
+  id: string;
+  topic: string;
+  course: string;
+  progress: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+function timestampToMillis(value: unknown): number {
+  if (value instanceof Timestamp) return value.toMillis();
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "number") return value;
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+function projectActivityTime(project: ResearchProject): number {
+  return Math.max(timestampToMillis(project.updatedAt), timestampToMillis(project.createdAt));
+}
 
 export default function Home() {
   const router = useRouter();
-
   const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [resumeProject, setResumeProject] = useState<ResearchProject | null>(null);
+  const [projectLoading, setProjectLoading] = useState(false);
+  const [projectLoadError, setProjectLoadError] = useState<string | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [pendingRoute, setPendingRoute] = useState<string | null>(null);
 
-  // Track Auth State
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+    let active = true;
+    let requestId = 0;
+
+    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      const currentRequestId = ++requestId;
+      if (!active) return;
+
       setUser(currentUser);
+      setAuthReady(true);
+      setProjectLoadError(null);
+
+      if (!currentUser) {
+        setResumeProject(null);
+        setProjectLoading(false);
+        return;
+      }
+
+      setProjectLoading(true);
+      try {
+        const [ownedProjects, legacyProjects] = await Promise.all([
+          getDocs(query(collection(db, "projects"), where("userId", "==", currentUser.uid))),
+          getDocs(query(collection(db, "projects"), where("ownerId", "==", currentUser.uid))),
+        ]);
+        if (!active || currentRequestId !== requestId) return;
+
+        const projectsById = new Map<string, ResearchProject>();
+        for (const snapshot of [...ownedProjects.docs, ...legacyProjects.docs]) {
+          const data = snapshot.data();
+          projectsById.set(snapshot.id, {
+            id: snapshot.id,
+            topic: typeof data.topic === "string" && data.topic.trim()
+              ? data.topic.trim()
+              : "Untitled research project",
+            course: typeof data.course === "string" ? data.course : "",
+            progress: typeof data.progress === "number" && Number.isFinite(data.progress)
+              ? Math.max(0, Math.min(100, data.progress))
+              : 0,
+            createdAt: data.createdAt,
+            updatedAt: data.updatedAt,
+          });
+        }
+
+        const mostRecentProject = Array.from(projectsById.values())
+          .sort((left, right) => projectActivityTime(right) - projectActivityTime(left))[0] || null;
+        setResumeProject(mostRecentProject);
+      } catch (error) {
+        console.error("Failed to load the user's recent research project:", error);
+        if (active && currentRequestId === requestId) {
+          setProjectLoadError("We couldn't load your recent project. You can still find it in My Projects.");
+        }
+      } finally {
+        if (active && currentRequestId === requestId) setProjectLoading(false);
+      }
     });
-    return () => unsubscribe();
+
+    return () => {
+      active = false;
+      requestId += 1;
+      unsubscribe();
+    };
   }, []);
 
-  // Handle Button Clicks (Routing)
   const handleActionClick = (route: string) => {
     if (user) {
       router.push(route);
@@ -31,128 +114,154 @@ export default function Home() {
     }
   };
 
-  // Handle Successful Login
   const handleAuthSuccess = () => {
     setShowAuthModal(false);
-    if (pendingRoute) {
-      router.push(pendingRoute);
-    } else {
-      router.push("/workspace");
-    }
+    router.push(pendingRoute || "/workspace");
   };
 
   return (
-    <div className="relative flex-1 w-full bg-white min-h-screen font-sans">
-
-      <main className="relative z-10 w-full max-w-5xl mx-auto px-4 pt-16 md:pt-28 pb-12 flex flex-col items-start md:items-center justify-start text-left md:text-center gap-16">
-
-        {/* --- TOP SECTION: VALUE PROPOSITION (Upgraded Hero) --- */}
-        <div className="w-full flex flex-col items-start md:items-center animate-in slide-in-from-bottom-4 fade-in duration-700">
-          
-          <h1 className="text-5xl sm:text-6xl md:text-7xl lg:text-[5rem] font-black mb-6 tracking-tighter text-[#0f172a] leading-[1.05]">
-            Where research gets done.
-          </h1>
-          <p className="text-lg sm:text-xl md:text-2xl text-gray-700 mb-12 max-w-3xl font-medium leading-relaxed">
-            An AI-powered workspace that helps students and writers move from idea to submission-ready research reports faster.
-          </p>
-
-          {/* Features: Stacked on mobile, Row on desktop */}
-          <div className="flex flex-col md:flex-row items-start md:items-center justify-start md:justify-center gap-5 md:gap-10 text-base font-bold text-gray-800">
-            {[
-              { text: "Topic Setup", color: "bg-blue-500" },
-              { text: "Chapter Structuring", color: "bg-yellow-500" },
-              { text: "Format & Export", color: "bg-red-500" }
-            ].map((feature, idx) => {
-              return (
-                <span key={idx} className="flex items-center gap-3">
-                  <span className={`flex items-center justify-center w-6 h-6 ${feature.color} text-white rounded-sm shadow-sm`}>
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3.5} d="M5 13l4 4L19 7" />
-                    </svg>
-                  </span>
-                  {feature.text}
-                </span>
-              );
-            })}
+    <div className="relative min-h-screen w-full bg-white font-sans">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-4 py-10 sm:px-8 md:py-14">
+        <section className="relative overflow-hidden rounded-3xl border border-slate-200 bg-gradient-to-br from-slate-50 via-white to-blue-50 px-6 py-10 shadow-sm sm:px-10 md:px-14 md:py-14">
+          <div className="pointer-events-none absolute -right-20 -top-24 h-72 w-72 rounded-full bg-blue-100/70 blur-3xl" />
+          <div className="relative max-w-3xl">
+            <p className="mb-5 inline-flex rounded-full border border-blue-100 bg-white/80 px-3 py-1 text-xs font-bold uppercase tracking-[0.16em] text-blue-700">
+              Etomu Research Workspace
+            </p>
+            <h1 className="mb-5 text-4xl font-black leading-tight tracking-tight text-slate-950 sm:text-5xl md:text-6xl">
+              Plan, write, and format your research project.
+            </h1>
+            <p className="max-w-2xl text-base leading-relaxed text-slate-600 sm:text-lg">
+              Organize your chapters around university guidelines, develop your draft, collect questionnaire responses, and export your work as a Word document.
+            </p>
+            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+              <button
+                type="button"
+                onClick={() => handleActionClick("/workspace")}
+                disabled={!authReady}
+                className="inline-flex min-h-12 items-center justify-center rounded-xl bg-slate-950 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-slate-800 disabled:cursor-wait disabled:opacity-60"
+              >
+                {authReady ? "Start a research project" : "Loading..."}
+                <span aria-hidden="true" className="ml-2">→</span>
+              </button>
+              <Link
+                href="/how-to"
+                className="inline-flex min-h-12 items-center justify-center rounded-xl border border-slate-300 bg-white px-6 py-3 text-sm font-bold text-slate-800 transition-colors hover:border-slate-500 hover:bg-slate-50"
+              >
+                See how it works
+              </Link>
+            </div>
+            <div className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-sm font-medium text-slate-600">
+              <span>Research planning</span>
+              <span>University formatting</span>
+              <span>DOCX export</span>
+            </div>
           </div>
-        </div>
+        </section>
 
-        {/* --- BOTTOM SECTION: EXPLANATORY CARDS --- */}
-        <div className="w-full max-w-xl flex flex-col items-start md:items-center animate-in slide-in-from-bottom-4 fade-in duration-700 delay-100">
-          <h2 className="text-2xl font-extrabold text-gray-900 tracking-tight mb-8">
-            How can we help you today?
-          </h2>
+        {user && projectLoading && (
+          <section aria-label="Loading your recent project" className="animate-pulse rounded-2xl border border-slate-200 bg-white p-6">
+            <div className="h-4 w-48 rounded bg-slate-200" />
+            <div className="mt-4 h-6 w-2/3 rounded bg-slate-100" />
+          </section>
+        )}
 
-          <div className="w-full flex flex-col gap-6">
-            {/* Card 1: Workspace / Get Started */}
-            <button 
+        {user && projectLoadError && (
+          <section role="status" className="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-amber-900">{projectLoadError}</p>
+            <Link href="/dashboard" className="shrink-0 text-sm font-bold text-amber-900 underline underline-offset-4">
+              Open My Projects
+            </Link>
+          </section>
+        )}
+
+        {user && !projectLoading && !projectLoadError && resumeProject && (
+          <section aria-labelledby="resume-project-heading" className="rounded-2xl border border-blue-200 bg-white p-6 shadow-sm sm:flex sm:items-center sm:justify-between sm:gap-8">
+            <div className="min-w-0">
+              <p className="mb-2 text-xs font-bold uppercase tracking-[0.16em] text-blue-700">
+                Pick up where you left off
+              </p>
+              <h2 id="resume-project-heading" className="truncate text-xl font-extrabold text-slate-950 sm:text-2xl">
+                {resumeProject.topic}
+              </h2>
+              <p className="mt-2 text-sm text-slate-600">
+                {resumeProject.course || "Research project"} · {resumeProject.progress}% complete
+              </p>
+              <div className="mt-4 h-2 max-w-md overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className="h-full rounded-full bg-blue-600"
+                  style={{ width: `${resumeProject.progress}%` }}
+                />
+              </div>
+            </div>
+            <Link
+              href={`/workspace?id=${encodeURIComponent(resumeProject.id)}`}
+              className="mt-5 inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl bg-blue-700 px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-blue-800 sm:mt-0"
+            >
+              Continue editing <span aria-hidden="true" className="ml-2">→</span>
+            </Link>
+          </section>
+        )}
+
+        <section aria-labelledby="tools-heading" className="py-2">
+          <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h2 id="tools-heading" className="text-2xl font-black tracking-tight text-slate-950">
+                More ways Etomu helps
+              </h2>
+              <p className="mt-1 text-sm text-slate-600">Choose a tool for the next step in your research.</p>
+            </div>
+            {user && (
+              <Link href="/dashboard" className="text-sm font-bold text-blue-700 hover:text-blue-900">
+                View all projects →
+              </Link>
+            )}
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-3">
+            <button
+              type="button"
               onClick={() => handleActionClick("/workspace")}
-              className="group w-full text-left p-6 sm:p-8 bg-white/80 backdrop-blur-md border border-black/20 rounded-xl shadow-lg hover:border-blue-600 hover:shadow-xl transition-all duration-300 flex items-center justify-between gap-4"
+              className="group rounded-2xl border border-slate-200 bg-white p-6 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-md"
             >
-              <div className="flex-1">
-                <h3 className="font-bold text-xl text-blue-600 mb-2 transition-colors flex items-center gap-2">
-                  Get Started <span className="text-[10px] font-bold uppercase tracking-widest text-blue-600 bg-blue-50 border border-blue-100 px-2 py-0.5 rounded-md hidden sm:inline-block">Workspace</span>
-                </h3>
-                <p className="text-sm text-gray-600 font-medium leading-relaxed">
-                  Enter your research topic to automatically draft, structure, and format your chapters according to university guidelines.
-                </p>
-              </div>
-              <div className="shrink-0 text-blue-500 transition-transform transform group-hover:translate-x-2">
-                <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M9 5l7 7-7 7" />
-                </svg>
-              </div>
+              <span className="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-lg text-blue-700" aria-hidden="true">✎</span>
+              <h3 className="text-lg font-extrabold text-slate-950">Write your research</h3>
+              <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                Build and edit your project with chapter guidance and university formatting.
+              </p>
             </button>
 
-            {/* Card 2: Originality Center */}
-            <button 
-              onClick={() => router.push("/originality")} 
-              className="group w-full text-left p-6 sm:p-8 bg-white/80 backdrop-blur-md border border-black/20 rounded-xl shadow-lg hover:border-cyan-600 hover:shadow-xl transition-all duration-300 flex items-center justify-between gap-4"
+            <Link
+              href="/originality"
+              className="group rounded-2xl border border-slate-200 bg-white p-6 shadow-sm transition-all hover:-translate-y-0.5 hover:border-cyan-300 hover:shadow-md"
             >
-              <div className="flex-1">
-                <h3 className="font-bold text-xl text-cyan-600 mb-2 transition-colors flex items-center gap-2">
-                  Originality Center <span className="text-[10px] font-bold uppercase tracking-widest text-cyan-600 bg-cyan-50 border border-cyan-100 px-2 py-0.5 rounded-md hidden sm:inline-block">Similarity Repair</span>
-                </h3>
-                <p className="text-sm text-gray-600 font-medium leading-relaxed">
-                  Analyze a Turnitin report or request help revising flagged text. Review suggested edits and verify citations before use.
-                </p>
-              </div>
-              <div className="shrink-0 text-cyan-500 transition-transform transform group-hover:translate-x-2">
-                <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M9 5l7 7-7 7" />
-                </svg>
-              </div>
-            </button>
+              <span className="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-50 text-lg text-cyan-700" aria-hidden="true">✓</span>
+              <h3 className="text-lg font-extrabold text-slate-950">Review flagged text</h3>
+              <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                Review similarity feedback and suggested revisions before you use them.
+              </p>
+            </Link>
 
-            {/* Card 3: Data Collector */}
-            <button 
+            <button
+              type="button"
               onClick={() => handleActionClick("/data-collector")}
-              className="group w-full text-left p-6 sm:p-8 bg-white/80 backdrop-blur-md border border-black/20 rounded-xl shadow-lg hover:border-[#d97706] hover:shadow-xl transition-all duration-300 flex items-center justify-between gap-4"
+              className="group rounded-2xl border border-slate-200 bg-white p-6 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-amber-300 hover:shadow-md"
             >
-              <div className="flex-1">
-                <h3 className="font-bold text-xl text-[#d97706] mb-2 transition-colors flex items-center gap-2">
-                  Data Collector <span className="text-[10px] font-bold uppercase tracking-widest text-[#d97706] bg-orange-50 border border-orange-100 px-2 py-0.5 rounded-md hidden sm:inline-block">Digitize Fieldwork</span>
-                </h3>
-                <p className="text-sm text-gray-600 font-medium leading-relaxed">
-                  Stop printing questionnaires. Upload your approved instrument to deploy a mobile collection link with live analytics.
-                </p>
-              </div>
-              <div className="shrink-0 text-[#d97706] transition-transform transform group-hover:translate-x-2">
-                <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M9 5l7 7-7 7" />
-                </svg>
-              </div>
+              <span className="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-lg text-amber-700" aria-hidden="true">⌁</span>
+              <h3 className="text-lg font-extrabold text-slate-950">Collect research data</h3>
+              <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                Share a mobile questionnaire and review responses in one place.
+              </p>
             </button>
           </div>
-        </div>
+        </section>
+      </div>
 
-      </main>
-
-      <AuthModal 
-        isOpen={showAuthModal} 
-        onClose={() => setShowAuthModal(false)} 
-        onSuccess={handleAuthSuccess} 
-        initializing={false} 
+      <AuthModal
+        isOpen={showAuthModal}
+        onClose={() => setShowAuthModal(false)}
+        onSuccess={handleAuthSuccess}
+        initializing={false}
       />
     </div>
   );
