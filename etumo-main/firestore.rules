@@ -1,0 +1,111 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isInstrumentOwner(instrument) {
+      return signedIn() &&
+        (instrument.userId == request.auth.uid || instrument.createdByUid == request.auth.uid);
+    }
+
+    function isResponseOwner(instrumentId) {
+      let instrument = get(/databases/$(database)/documents/instruments/$(instrumentId)).data;
+      return signedIn() && instrument.userId == request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow get: if signedIn() && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if signedIn() &&
+        request.auth.uid == userId &&
+        request.resource.data.keys().hasOnly(["originalityUsageCount", "lastUsageDate"]) &&
+        request.resource.data.originalityUsageCount is int &&
+        request.resource.data.originalityUsageCount >= 0 &&
+        request.resource.data.lastUsageDate is string;
+      allow update: if signedIn() &&
+        request.auth.uid == userId &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(["originalityUsageCount", "lastUsageDate"]) &&
+        request.resource.data.originalityUsageCount is int &&
+        request.resource.data.originalityUsageCount >= 0 &&
+        request.resource.data.lastUsageDate is string;
+      allow delete: if false;
+
+      match /credit_buckets/{bucketId} {
+        allow read, write: if false;
+      }
+    }
+
+    match /projects/{projectId} {
+      allow get, list: if signedIn() &&
+        (resource.data.userId == request.auth.uid || resource.data.ownerId == request.auth.uid);
+      allow create: if signedIn() &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.keys().hasOnly([
+          "userId", "topic", "course", "faculty", "progress", "content",
+          "createdAt", "updatedAt", "paymentStatus"
+        ]);
+      allow update: if signedIn() &&
+        (resource.data.userId == request.auth.uid || resource.data.ownerId == request.auth.uid) &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(["topic", "course", "faculty", "progress", "content", "updatedAt"]);
+      allow delete: if false;
+
+      match /{nestedCollection}/{nestedDocument=**} {
+        allow read, write: if false;
+      }
+    }
+
+    match /instruments/{instrumentId} {
+      allow get: if resource.data.status == "active" ||
+        isInstrumentOwner(resource.data);
+      allow list: if signedIn() &&
+        (resource.data.userId == request.auth.uid || resource.data.createdByUid == request.auth.uid);
+      allow create, delete: if false;
+      allow update: if signedIn() &&
+        resource.data.createdByUid == request.auth.uid &&
+        resource.data.userId == null &&
+        resource.data.status == "pending_payment" &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.status == "active" &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(["userId", "status", "deadline", "deadlineAt"]) &&
+        (request.resource.data.deadline == null || request.resource.data.deadline is string) &&
+        (request.resource.data.deadlineAt == null || request.resource.data.deadlineAt is timestamp);
+    }
+
+    match /responses/{responseId} {
+      allow create: if false;
+      allow get, list: if resource.data.instrumentId is string &&
+        isResponseOwner(resource.data.instrumentId);
+      allow update, delete: if false;
+    }
+
+    match /credit_transactions/{transactionId} {
+      allow read, write: if false;
+    }
+
+    match /ai_usage_logs/{usageId} {
+      allow read, write: if false;
+    }
+
+    match /payments/{paymentId} {
+      allow read, write: if false;
+    }
+
+    match /phone_claims/{claimId} {
+      allow read, write: if false;
+    }
+
+    match /otp_rate_limits/{limitId} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
