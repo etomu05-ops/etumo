@@ -38,9 +38,20 @@ export default function HiddenAdminDashboard() {
       const response = await fetch("/api/admin/summary", {
         headers: { Authorization: `Bearer ${idToken}` },
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Unable to load admin dashboard metrics.");
-      setStats(data.stats as DashboardStats);
+      const data = await response.json().catch(() => null) as {
+        error?: unknown;
+        stats?: DashboardStats;
+      } | null;
+      if (!response.ok) {
+        const message = typeof data?.error === "string"
+          ? data.error
+          : `Unable to load admin dashboard metrics (HTTP ${response.status}).`;
+        throw new Error(message);
+      }
+      if (!data?.stats) {
+        throw new Error("The admin dashboard returned an invalid response.");
+      }
+      setStats(data.stats);
       setIsAuthorized(true);
     } catch (error) {
       setError(error instanceof Error ? error.message : "Unable to load admin dashboard metrics.");
