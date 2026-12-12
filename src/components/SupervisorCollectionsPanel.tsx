@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { auth } from "@/lib/firebase";
 import OperationConfirmModal, { OperationQuote } from "@/components/OperationConfirmModal";
 import { OPERATION_TARIFFS } from "@/lib/pricing";
+import { readApiBody, readApiResponse } from "@/lib/client-api";
 
 type CollectionStatus = "draft" | "submitted" | "in_review" | "reviewed";
 
@@ -52,6 +53,21 @@ const statuses: Array<{ value: CollectionStatus; label: string }> = [
   { value: "reviewed", label: "Reviewed" },
 ];
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isCollectionDetail(value: unknown): value is CollectionDetail {
+  return isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.name === "string" &&
+    typeof value.status === "string" &&
+    typeof value.notes === "string" &&
+    typeof value.summary === "string" &&
+    Array.isArray(value.sections) &&
+    Array.isArray(value.feedbackItems);
+}
+
 export default function SupervisorCollectionsPanel({
   projectId,
   sections,
@@ -74,27 +90,34 @@ export default function SupervisorCollectionsPanel({
   const [error, setError] = useState<string | null>(null);
   const [exportQuote, setExportQuote] = useState<OperationQuote | null>(null);
 
-  const apiRequest = useCallback(async (url: string, init?: RequestInit) => {
+  const apiRequest = useCallback(async <T,>(url: string, init?: RequestInit): Promise<T> => {
     const idToken = await auth.currentUser?.getIdToken();
     if (!idToken) throw new Error("Please sign in again to manage supervisor collections.");
     const response = await fetch(url, {
       ...init,
       headers: { ...(init?.headers || {}), Authorization: `Bearer ${idToken}` },
     });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || "Supervisor collection request failed.");
-    return data;
+    return readApiResponse<T>(
+      response,
+      "We couldn't complete that review-pack request. Your research is saved; please try again."
+    );
   }, []);
 
   const loadCollections = useCallback(async () => {
-    const data = await apiRequest(`/api/collections?projectId=${encodeURIComponent(projectId)}`);
+    const data = await apiRequest<{ collections: CollectionSummary[] }>(
+      `/api/collections?projectId=${encodeURIComponent(projectId)}`
+    );
+    if (!Array.isArray(data.collections)) throw new Error("We couldn't display your review packs. Please refresh and try again.");
     setCollections(data.collections);
   }, [apiRequest, projectId]);
 
   const loadDetail = useCallback(async (collectionId: string) => {
-    const data = await apiRequest(
+    const data = await apiRequest<{ collection: CollectionDetail }>(
       `/api/collections?projectId=${encodeURIComponent(projectId)}&collectionId=${encodeURIComponent(collectionId)}`
     );
+    if (!isCollectionDetail(data.collection)) {
+      throw new Error("We couldn't display this review pack. Please refresh and try again.");
+    }
     setDetail(data.collection);
   }, [apiRequest, projectId]);
 
@@ -120,11 +143,14 @@ export default function SupervisorCollectionsPanel({
     setWorking(true);
     setError(null);
     try {
-      const data = await apiRequest("/api/collections", {
+      const data = await apiRequest<{ collection: { id: string } }>("/api/collections", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ projectId, name, notes, summary, sectionKeys: selectedSections }),
       });
+      if (typeof data.collection?.id !== "string") {
+        throw new Error("The review pack could not be confirmed. Please refresh and try again.");
+      }
       setName("");
       setNotes("");
       setSummary("");
@@ -198,9 +224,13 @@ export default function SupervisorCollectionsPanel({
         body: JSON.stringify({ projectId, collectionId: selectedId, mode }),
       });
       if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        if (data.code === "TERMS_REQUIRED") onTermsRequired();
-        throw new Error(data.error || "Unable to export this review pack.");
+        const data = await readApiBody(response);
+        if (data?.code === "TERMS_REQUIRED") onTermsRequired();
+        throw new Error(
+          typeof data?.error === "string"
+            ? data.error
+            : `We couldn't export this review pack. Please try again (HTTP ${response.status}).`
+        );
       }
       const balance = Number(response.headers.get("X-Credit-Balance"));
       if (Number.isSafeInteger(balance)) onBalanceChanged(balance);
@@ -250,52 +280,53 @@ export default function SupervisorCollectionsPanel({
         onCancel={() => setExportQuote(null)}
       />
       <div>
-        <h2 className="text-lg font-black text-gray-900">Supervisor collections</h2>
-        <p className="mt-1 text-sm text-gray-600">Create immutable review packs from saved sections and track feedback separately.</p>
+        <h2 className="text-lg font-black text-gray-900">Share chapters with your supervisor</h2>
+        <p className="mt-1 text-sm text-gray-600">
+          First save chapters, then create a review pack here. Included chapter text is saved as a snapshot.
+        </p>
       </div>
 
-      {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+      {error && (
+        <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
+          {error}{" "}
+          <button
+            type="button"
+            onClick={() => {
+              setError(null);
+              setLoading(true);
+              void loadCollections()
+                .catch((loadError) => setError(loadError instanceof Error ? loadError.message : "Unable to load review packs."))
+                .finally(() => setLoading(false));
+            }}
+            className="font-bold underline"
+          >
+            Try again
+          </button>
+        </p>
+      )}
 
       <form onSubmit={(event) => void createCollection(event)} className="mt-5 grid gap-3 rounded-xl bg-gray-50 p-4">
-        <label className="text-xs font-bold uppercase tracking-wider text-gray-500">
-          Review-pack name
+        <label className="text-sm font-bold text-gray-800">
+          1. Name this review pack
           <input
             required
             maxLength={120}
             value={name}
             onChange={(event) => setName(event.target.value)}
-            placeholder="e.g. Chapter one supervisor review"
-            className="mt-2 block w-full rounded-lg border border-gray-300 bg-white p-3 text-sm font-medium normal-case tracking-normal text-gray-800"
-          />
-        </label>
-        <label className="text-xs font-bold uppercase tracking-wider text-gray-500">
-          Summary to include (optional)
-          <textarea
-            value={summary}
-            onChange={(event) => setSummary(event.target.value)}
-            maxLength={10_000}
-            rows={2}
-            placeholder="Include a project summary in this review pack."
-            className="mt-2 block w-full rounded-lg border border-gray-300 bg-white p-3 text-sm font-medium normal-case tracking-normal text-gray-800"
-          />
-        </label>
-        <label className="text-xs font-bold uppercase tracking-wider text-gray-500">
-          Revision notes
-          <textarea
-            value={notes}
-            onChange={(event) => setNotes(event.target.value)}
-            maxLength={5_000}
-            rows={2}
-            placeholder="What should the supervisor focus on?"
-            className="mt-2 block w-full rounded-lg border border-gray-300 bg-white p-3 text-sm font-medium normal-case tracking-normal text-gray-800"
+            placeholder="For example, Chapter 1 draft"
+            className="mt-2 block w-full rounded-lg border border-gray-300 bg-white p-3 text-sm font-normal text-gray-800"
           />
         </label>
         <fieldset>
-          <legend className="text-xs font-bold uppercase tracking-wider text-gray-500">Saved sections to snapshot (up to 20)</legend>
-          <div className="mt-2 flex flex-wrap gap-3">
-            {sections.length === 0 && <span className="text-sm text-gray-500">Save section content before creating a review pack.</span>}
+          <legend className="text-sm font-bold text-gray-800">2. Choose saved chapters to include (up to 20)</legend>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            {sections.length === 0 && (
+              <span className="text-sm text-gray-600">
+                Save a chapter in the editor first. It will appear here.
+              </span>
+            )}
             {sections.map((section) => (
-              <label key={section.key} className="flex items-center gap-2 text-sm text-gray-700">
+              <label key={section.key} className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white p-3 text-sm text-gray-700">
                 <input
                   type="checkbox"
                   checked={selectedSections.includes(section.key)}
@@ -309,19 +340,46 @@ export default function SupervisorCollectionsPanel({
             ))}
           </div>
         </fieldset>
+        <details className="rounded-lg border border-gray-200 bg-white p-3">
+          <summary className="cursor-pointer text-sm font-semibold text-gray-700">Add optional summary or notes</summary>
+          <div className="mt-3 grid gap-3">
+            <label className="text-sm font-medium text-gray-700">
+              Summary to include
+              <textarea
+                value={summary}
+                onChange={(event) => setSummary(event.target.value)}
+                maxLength={10_000}
+                rows={2}
+                placeholder="Add a short summary for your supervisor."
+                className="mt-2 block w-full rounded-lg border border-gray-300 p-3 text-sm"
+              />
+            </label>
+            <label className="text-sm font-medium text-gray-700">
+              What should your supervisor focus on?
+              <textarea
+                value={notes}
+                onChange={(event) => setNotes(event.target.value)}
+                maxLength={5_000}
+                rows={2}
+                placeholder="Optional feedback request."
+                className="mt-2 block w-full rounded-lg border border-gray-300 p-3 text-sm"
+              />
+            </label>
+          </div>
+        </details>
         <button
           type="submit"
           disabled={working || !name.trim() || selectedSections.length === 0}
           className="justify-self-start rounded-lg bg-black px-4 py-2 text-sm font-bold text-white hover:bg-gray-800 disabled:bg-gray-300"
         >
-          {working ? "Saving..." : "Create versioned review pack"}
+          {working ? "Creating..." : "3. Create review pack"}
         </button>
       </form>
 
       <div className="mt-5 grid gap-5 lg:grid-cols-[250px_1fr]">
         <div>
           <label className="block text-xs font-bold uppercase tracking-wider text-gray-500">
-            Existing review packs
+            Saved review packs
             <select
               value={selectedId}
               onChange={(event) => {
@@ -352,7 +410,7 @@ export default function SupervisorCollectionsPanel({
             <div className="flex flex-col gap-3 border-b border-gray-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h3 className="font-bold text-gray-900">{detail.name}</h3>
-                <p className="text-xs text-gray-500">{detail.sections.length} immutable section snapshots</p>
+                <p className="text-xs text-gray-500">{detail.sections.length} saved chapters included</p>
               </div>
               <select
                 value={detail.status}
@@ -375,7 +433,7 @@ export default function SupervisorCollectionsPanel({
               </button>
             </div>
             <details className="mt-4">
-              <summary className="cursor-pointer text-sm font-bold text-gray-700">Review snapshot contents</summary>
+              <summary className="cursor-pointer text-sm font-bold text-gray-700">View included chapters</summary>
               <div className="mt-2 max-h-80 space-y-3 overflow-auto">
                 {detail.sections.map((section) => (
                   <article key={section.key} className="rounded-lg border border-gray-100 p-3">

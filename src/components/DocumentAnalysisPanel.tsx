@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { auth } from "@/lib/firebase";
 import OperationConfirmModal, { OperationQuote } from "@/components/OperationConfirmModal";
+import { readApiBody, readApiResponse } from "@/lib/client-api";
 
 type AnalysisType = "summary" | "critical-appraisal" | "synthesis-matrix" | "compliance-audit";
 
@@ -84,8 +85,13 @@ export default function DocumentAnalysisPanel({
     const response = await fetch(`/api/documents?projectId=${encodeURIComponent(projectId)}`, {
       headers: { Authorization: `Bearer ${idToken}` },
     });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Unable to load research documents.");
+    const data = await readApiResponse<{ documents: ResearchDocument[] }>(
+      response,
+      "We couldn't load your research documents. Please try again."
+    );
+    if (!Array.isArray(data.documents)) {
+      throw new Error("Your research documents could not be displayed. Please refresh and try again.");
+    }
     setDocuments(data.documents);
   }, [projectId]);
 
@@ -115,8 +121,13 @@ export default function DocumentAnalysisPanel({
         headers: { Authorization: `Bearer ${idToken}` },
         body: formData,
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Unable to upload this document.");
+      const data = await readApiResponse<{ document: ResearchDocument }>(
+        response,
+        "We couldn't upload this research document. Please try again."
+      );
+      if (!data.document || typeof data.document.id !== "string") {
+        throw new Error("The uploaded document could not be confirmed. Please refresh and try again.");
+      }
       await loadDocuments();
       setSelectedIds([data.document.id]);
       setAnalysis(null);
@@ -137,8 +148,10 @@ export default function DocumentAnalysisPanel({
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
         body: JSON.stringify({ projectId, documentId }),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Unable to delete this document.");
+      await readApiResponse<Record<string, unknown>>(
+        response,
+        "We couldn't delete this research document. Please try again."
+      );
       setSelectedIds((ids) => ids.filter((id) => id !== documentId));
       setAnalysis(null);
       await loadDocuments();
@@ -158,8 +171,10 @@ export default function DocumentAnalysisPanel({
         { headers: { Authorization: `Bearer ${idToken}` } },
       );
       if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.error || "Unable to download this document.");
+        await readApiResponse<Record<string, unknown>>(
+          response,
+          "We couldn't download this research document. Please try again."
+        );
       }
       const document = documents.find((item) => item.id === documentId);
       if (!document) throw new Error("The selected document is no longer available.");
@@ -192,8 +207,10 @@ export default function DocumentAnalysisPanel({
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
         body: JSON.stringify({ projectId, analysisType, documentIds: selectedIds, quoteOnly: true }),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Unable to quote this analysis.");
+      const data = await readApiResponse<OperationQuote>(
+        response,
+        "We couldn't calculate the analysis cost. Please try again."
+      );
       setQuote(data as OperationQuote);
       setPendingDocumentIds([...selectedIds]);
     } catch (quoteError) {
@@ -224,12 +241,26 @@ export default function DocumentAnalysisPanel({
           expectedCredits: quote.requiredCredits,
         }),
       });
-      const data = await response.json();
-      if (data.code === "TERMS_REQUIRED") {
+      const body = await readApiBody(response);
+      const data = body
+        ? body as {
+        code?: string;
+        error?: string;
+        creditBalance?: number;
+        analysisType: AnalysisType;
+        analysis: Record<string, unknown>;
+        }
+        : null;
+      if (data?.code === "TERMS_REQUIRED") {
         onTermsRequired();
         throw new Error(data.error || "Please accept the current terms to continue.");
       }
-      if (!response.ok) throw new Error(data.error || "Document analysis failed.");
+      if (!response.ok) {
+        throw new Error(
+          data?.error || `We couldn't analyze this document. Please try again (HTTP ${response.status}).`
+        );
+      }
+      if (!data) throw new Error("The document analysis response was invalid. Please try again.");
       if (Number.isSafeInteger(data.creditBalance)) onBalanceChanged(data.creditBalance);
       setAnalysis({ type: data.analysisType, result: data.analysis });
       setQuote(null);

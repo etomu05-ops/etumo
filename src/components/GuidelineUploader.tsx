@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { auth } from "@/lib/firebase";
 import OperationConfirmModal, { OperationQuote } from "@/components/OperationConfirmModal";
 import { OPERATION_TARIFFS } from "@/lib/pricing";
+import { readApiResponse } from "@/lib/client-api";
 import { getFormattingSummary, getSafeFormattingRules } from "@/lib/guidelines-profile";
 
 interface GuidelineUploaderProps {
@@ -148,8 +149,10 @@ export default function GuidelineUploader({
         },
         body: JSON.stringify({ operation: "guideline-parse", projectId }),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Unable to calculate the operation cost.");
+      const data = await readApiResponse<OperationQuote>(
+        response,
+        "We couldn't calculate the guideline setup cost. Please try again."
+      );
       setQuote(data as OperationQuote);
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : "Unable to calculate the operation cost.");
@@ -184,22 +187,30 @@ export default function GuidelineUploader({
         body: formData,
       });
 
-      const data = await res.json();
-      if (data.code === "TERMS_REQUIRED") {
+      const body: unknown = await res.json().catch(() => null);
+      const data = typeof body === "object" && body !== null && !Array.isArray(body)
+        ? body as { code?: string; error?: string; success?: boolean; guidelinesProfile?: unknown }
+        : null;
+      if (data?.code === "TERMS_REQUIRED") {
         onTermsRequired();
         return;
       }
-      const parsedProfile = parseProfilePreview(data.guidelinesProfile);
-      if (data.success && parsedProfile) {
+      if (!res.ok) {
+        throw new Error(
+          data?.error || `We couldn't process your guidelines. Please try again (HTTP ${res.status}).`
+        );
+      }
+      const parsedProfile = parseProfilePreview(data?.guidelinesProfile);
+      if (data?.success && parsedProfile) {
         succeeded = true;
         setProfilePreview(parsedProfile);
         setSuccess(true);
         setLoading(false);
       } else {
-        throw new Error(data.error || "The server returned an invalid guideline profile.");
+        throw new Error(data?.error || "The guidelines could not be processed. Please check the file and try again.");
       }
     } catch (error) {
-      setErrorMsg(error instanceof Error ? error.message : "Network error processing document.");
+      setErrorMsg(error instanceof Error ? error.message : "We couldn't process your guidelines. Please try again.");
     } finally {
       if (!succeeded) setLoading(false);
     }

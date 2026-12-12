@@ -1,11 +1,13 @@
-import Link from "next/link";
-import { Metadata } from "next";
-import { CREDIT_PACKAGES, OPERATION_TARIFFS } from "@/lib/pricing";
+"use client";
 
-export const metadata: Metadata = {
-  title: "Pricing | Etomu",
-  description: "See Etomu's credit tariffs, credit package prices, and free watermarked export options.",
-};
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { auth } from "@/lib/firebase";
+import { onAuthStateChanged } from "firebase/auth";
+import PaymentModal from "@/components/PaymentModal";
+import { CREDIT_PACKAGES, OPERATION_TARIFFS } from "@/lib/pricing";
+import type { PaymentProductId } from "@/lib/payment-products";
 
 const operationPrices = [
   { name: "Guideline parsing", price: OPERATION_TARIFFS.guidelineParse },
@@ -18,52 +20,173 @@ const operationPrices = [
   { name: "Watermarked draft export", price: OPERATION_TARIFFS.watermarkedDraftExport },
 ];
 
+const packageBenefits: Record<string, string[]> = {
+  starter: ["A few short chapter drafts", "One clean section export", "Guideline parsing"],
+  standard: ["Several standard chapter drafts", "Clean document exports", "Academic revisions and analysis"],
+  plus: ["A large research project", "Multiple clean exports", "Extra research and revision support"],
+  research: ["A full research project", "Maximum writing flexibility", "Best value for repeated use"],
+};
+
+const packageProductIds: Record<string, PaymentProductId> = {
+  Starter: "credit_starter",
+  Standard: "credit_standard",
+  Plus: "credit_plus",
+  Research: "credit_research",
+};
+
 export default function PricingPage() {
+  const router = useRouter();
+  const [creditBalance, setCreditBalance] = useState<number | null>(null);
+  const [phoneVerified, setPhoneVerified] = useState(false);
+  const [currentPackageId, setCurrentPackageId] = useState<string | null>(null);
+  const [selectedProduct, setSelectedProduct] = useState<PaymentProductId | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        setLoading(false);
+        return;
+      }
+      try {
+        const idToken = await user.getIdToken();
+        const response = await fetch("/api/credits/balance", {
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        const data = await response.json();
+        if (response.ok) {
+          setCreditBalance(data.creditBalance);
+          setPhoneVerified(data.phoneVerified === true);
+          setCurrentPackageId(data.currentPackageId);
+        }
+      } finally {
+        setLoading(false);
+      }
+    });
+    return () => unsubscribe();
+  }, []);
+
+  const startCheckout = (productId: PaymentProductId) => {
+    if (!auth.currentUser) {
+      router.push("/login?redirect=/pricing");
+      return;
+    }
+    setSelectedProduct(productId);
+  };
+
   return (
     <main className="min-h-screen bg-gray-50 pb-20 font-sans text-gray-900">
-      <header className="border-b border-gray-200 bg-white px-4 py-20 text-center sm:px-8">
+      {selectedProduct && (
+        <PaymentModal
+          productId={selectedProduct}
+          description="One-time credit package purchase"
+          onSuccess={async () => {
+            setSelectedProduct(null);
+            if (auth.currentUser) {
+              const idToken = await auth.currentUser.getIdToken();
+              const response = await fetch("/api/credits/balance", {
+                headers: { Authorization: `Bearer ${idToken}` },
+              });
+              const data = await response.json();
+              if (response.ok) {
+                setCreditBalance(data.creditBalance);
+                setCurrentPackageId(data.currentPackageId);
+              }
+            }
+          }}
+          onCancel={() => setSelectedProduct(null)}
+        />
+      )}
+
+      <header className="border-b border-gray-200 bg-white px-4 py-14 text-center sm:px-8">
         <div className="mx-auto max-w-3xl">
-          <span className="mb-6 inline-block rounded-full border border-blue-100 bg-blue-50 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-blue-700">
-            Pay as you go
+          <span className="mb-5 inline-block rounded-full border border-blue-100 bg-blue-50 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-blue-700">
+            Simple, pay as you go
           </span>
-          <h1 className="mb-5 text-4xl font-black tracking-tight sm:text-6xl">
-            Clear credit pricing
-          </h1>
+          <h1 className="mb-4 text-4xl font-black tracking-tight sm:text-5xl">Choose how much help you need</h1>
           <p className="mx-auto max-w-2xl leading-relaxed text-gray-600">
-            Review your cost before each credit-based AI operation or clean export. Creating an account,
-            viewing saved work, and watermarked draft exports remain free. There is no recurring subscription.
+            You only buy credits. No recurring subscription. Your saved work and watermarked exports remain free.
           </p>
         </div>
       </header>
 
-      <div className="mx-auto mt-12 max-w-5xl space-y-12 px-4 sm:px-8">
-        <section className="rounded-2xl border border-blue-200 bg-blue-50 p-5 text-sm leading-relaxed text-blue-900">
-          Credit packages are purchased through authenticated MarzPay checkout in the research workspace.
-          Credits are added only after the provider confirms a successful payment.
-        </section>
+      <div className="mx-auto mt-10 max-w-6xl space-y-12 px-4 sm:px-8">
+        {auth.currentUser && (
+          <section className="rounded-2xl border border-blue-200 bg-blue-50 p-5 sm:flex sm:items-center sm:justify-between">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-widest text-blue-700">Your remaining credits</p>
+              <p className="mt-1 text-3xl font-black text-gray-900">
+                {loading ? "Checking..." : `${creditBalance?.toLocaleString() || 0} credits`}
+              </p>
+              {!phoneVerified && (
+                <p className="mt-1 text-sm text-blue-800">You can claim 150 free trial credits from My Projects.</p>
+              )}
+            </div>
+            <Link href="/dashboard" className="mt-4 inline-block rounded-xl bg-black px-5 py-3 text-sm font-bold text-white sm:mt-0">
+              Go to My Projects
+            </Link>
+          </section>
+        )}
 
         <section>
-          <h2 className="mb-2 text-2xl font-black">Credit packages</h2>
-          <p className="mb-6 text-sm text-gray-600">
-            One-time UGX packages. Account credits are not cash or transferable.
-          </p>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {Object.values(CREDIT_PACKAGES).map((bundle) => (
-              <article key={bundle.name} className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
-                <h3 className="text-sm font-bold uppercase tracking-wider text-gray-500">{bundle.name}</h3>
-                <p className="mt-3 text-3xl font-black">{bundle.credits.toLocaleString()}</p>
-                <p className="text-sm text-gray-500">credits</p>
-                <p className="mt-4 border-t border-gray-100 pt-4 font-bold">
-                  UGX {bundle.priceUgx.toLocaleString()}
-                </p>
-              </article>
-            ))}
+          <h2 className="mb-2 text-2xl font-black">Plans</h2>
+          <p className="mb-6 text-sm text-gray-600">Choose a one-time package when you need more credits.</p>
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
+            <article className={`relative rounded-2xl border bg-white p-5 shadow-sm ${!currentPackageId ? "border-2 border-blue-600 ring-4 ring-blue-50" : "border-gray-200"}`}>
+              {!currentPackageId && (
+                <span className="absolute right-3 top-3 rounded-full bg-blue-600 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-white">
+                  Current plan
+                </span>
+              )}
+              <p className="text-xs font-bold uppercase tracking-widest text-gray-500">Free</p>
+              <h3 className="mt-2 text-xl font-black">Trial</h3>
+              <p className="mt-2 text-3xl font-black">150</p>
+              <p className="text-sm text-gray-500">credits for 14 days</p>
+              <ul className="mt-5 space-y-2 text-sm text-gray-700">
+                <li>✓ One-time phone verification</li>
+                <li>✓ AI drafting and analysis</li>
+                <li>✓ Free watermarked exports</li>
+              </ul>
+              <Link href="/dashboard" className="mt-6 block rounded-xl border border-gray-300 px-4 py-3 text-center text-sm font-bold hover:bg-gray-50">
+                {phoneVerified ? "View account" : "Claim free credits"}
+              </Link>
+            </article>
+
+            {Object.entries(CREDIT_PACKAGES).map(([key, bundle]) => {
+              const isCurrent = currentPackageId === key;
+              return (
+                <article key={bundle.name} className={`relative rounded-2xl border bg-white p-5 shadow-sm ${isCurrent ? "border-2 border-blue-600 ring-4 ring-blue-50" : "border-gray-200"}`}>
+                  {isCurrent && (
+                    <span className="absolute right-3 top-3 rounded-full bg-blue-600 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-white">
+                      Current plan
+                    </span>
+                  )}
+                  <p className="text-xs font-bold uppercase tracking-widest text-gray-500">Credit package</p>
+                  <h3 className="mt-2 text-xl font-black">{bundle.name}</h3>
+                  <p className="mt-2 text-3xl font-black">{bundle.credits.toLocaleString()}</p>
+                  <p className="text-sm text-gray-500">credits</p>
+                  <ul className="mt-5 min-h-24 space-y-2 text-sm text-gray-700">
+                    {packageBenefits[key].map((benefit) => <li key={benefit}>✓ {benefit}</li>)}
+                  </ul>
+                  <p className="mt-4 border-t border-gray-100 pt-4 text-lg font-black">UGX {bundle.priceUgx.toLocaleString()}</p>
+                  <button
+                    type="button"
+                    onClick={() => startCheckout(packageProductIds[bundle.name])}
+                    className={`mt-4 w-full rounded-xl px-4 py-3 text-sm font-bold ${key === "plus" ? "bg-[#d97706] text-white hover:bg-[#b45309]" : "bg-black text-white hover:bg-gray-800"}`}
+                  >
+                    Buy now
+                  </button>
+                </article>
+              );
+            })}
           </div>
         </section>
 
         <section>
-          <h2 className="mb-2 text-2xl font-black">Operation tariffs</h2>
-          <p className="mb-6 text-sm text-gray-600">The workspace shows the applicable cost and balance before confirmation.</p>
+          <h2 className="mb-2 text-2xl font-black">What each credit operation costs</h2>
+          <p className="mb-6 text-sm text-gray-600">
+            Etomu shows the exact cost and remaining balance before you confirm an operation.
+          </p>
           <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white">
             <table className="w-full text-left text-sm">
               <thead className="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
@@ -84,17 +207,13 @@ export default function PricingPage() {
               </tbody>
             </table>
           </div>
-          <p className="mt-4 text-xs leading-relaxed text-gray-500">
-            Section generation is limited to 4,000 target words. Trial or promotional credits may expire as
-            disclosed. Purchased credits will not routinely expire.
-          </p>
         </section>
 
         <section className="rounded-2xl bg-white p-6 shadow-sm">
           <h2 className="text-xl font-black">Your research stays accessible</h2>
           <p className="mt-2 text-sm leading-relaxed text-gray-600">
-            Running out of credits does not remove your account or saved work. You can continue to view
-            drafts and download watermarked copies for free.
+            Running out of credits does not remove your account or saved work. You can continue viewing drafts
+            and download watermarked copies for free.
           </p>
           <Link
             href="/workspace"

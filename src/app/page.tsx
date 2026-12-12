@@ -121,40 +121,51 @@ export default function Home() {
 
   return (
     <div className="relative min-h-screen w-full bg-white font-sans">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-4 py-10 sm:px-8 md:py-14">
-        <section className="relative overflow-hidden rounded-3xl border border-slate-200 bg-gradient-to-br from-slate-50 via-white to-blue-50 px-6 py-10 shadow-sm sm:px-10 md:px-14 md:py-14">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-4 py-8 sm:px-8 md:py-12">
+        <section className="relative overflow-hidden !rounded-3xl border border-slate-200 bg-gradient-to-br from-slate-50 via-white to-blue-50 px-6 py-10 shadow-sm sm:px-10 md:px-14 md:py-14">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 opacity-50"
+            style={{
+              backgroundImage: "linear-gradient(rgba(71, 85, 105, 0.08) 1px, transparent 1px), linear-gradient(90deg, rgba(71, 85, 105, 0.08) 1px, transparent 1px)",
+              backgroundSize: "40px 40px",
+              maskImage: "linear-gradient(115deg, black, transparent 82%)",
+            }}
+          />
           <div className="pointer-events-none absolute -right-20 -top-24 h-72 w-72 rounded-full bg-blue-100/70 blur-3xl" />
           <div className="relative max-w-3xl">
-            <p className="mb-5 inline-flex rounded-full border border-blue-100 bg-white/80 px-3 py-1 text-xs font-bold uppercase tracking-[0.16em] text-blue-700">
-              Etomu Research Workspace
+            <p className="mb-5 inline-flex !rounded-full border border-blue-100 bg-white/80 px-3 py-1 text-xs font-bold uppercase tracking-[0.16em] text-blue-700">
+              Research support, made simple
             </p>
-            <h1 className="mb-5 text-4xl font-black leading-tight tracking-tight text-slate-950 sm:text-5xl md:text-6xl">
-              Plan, write, and format your research project.
+            <h1 className="mb-5 max-w-2xl text-4xl font-black leading-tight tracking-tight text-slate-950 sm:text-5xl md:text-6xl">
+              Go from research topic to finished document.
             </h1>
-            <p className="max-w-2xl text-base leading-relaxed text-slate-600 sm:text-lg">
-              Organize your chapters around university guidelines, develop your draft, collect questionnaire responses, and export your work as a Word document.
+            <p className="max-w-xl text-base leading-relaxed text-slate-600 sm:text-lg">
+              Add your university guidelines, build your research one section at a time, then edit and export your work.
             </p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
               <button
                 type="button"
-                onClick={() => handleActionClick("/workspace")}
+                onClick={() => handleActionClick(resumeProject
+                  ? `/workspace?id=${encodeURIComponent(resumeProject.id)}`
+                  : "/workspace")}
                 disabled={!authReady}
-                className="inline-flex min-h-12 items-center justify-center rounded-xl bg-slate-950 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-slate-800 disabled:cursor-wait disabled:opacity-60"
+                className="inline-flex min-h-12 items-center justify-center !rounded-xl bg-slate-950 px-6 py-3 text-sm font-bold text-white transition-all hover:bg-slate-800 disabled:cursor-wait disabled:opacity-60"
               >
-                {authReady ? "Start a research project" : "Loading..."}
+                {authReady ? resumeProject ? "Continue your project" : "Start your research" : "Loading..."}
                 <span aria-hidden="true" className="ml-2">→</span>
               </button>
               <Link
                 href="/how-to"
-                className="inline-flex min-h-12 items-center justify-center rounded-xl border border-slate-300 bg-white px-6 py-3 text-sm font-bold text-slate-800 transition-colors hover:border-slate-500 hover:bg-slate-50"
+                className="inline-flex min-h-12 items-center justify-center !rounded-xl border border-slate-300 bg-white px-6 py-3 text-sm font-bold text-slate-800 transition-colors hover:border-slate-500 hover:bg-slate-50"
               >
-                See how it works
+                How it works <span aria-hidden="true" className="ml-2">→</span>
               </Link>
             </div>
             <div className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-sm font-medium text-slate-600">
-              <span>Research planning</span>
-              <span>University formatting</span>
-              <span>DOCX export</span>
+              <span>✓ Follow your university guide</span>
+              <span>✓ Edit your own work</span>
+              <span>✓ Free draft exports</span>
             </div>
           </div>
         </section>
@@ -206,10 +217,10 @@ export default function Home() {
         <section aria-labelledby="tools-heading" className="py-2">
           <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <h2 id="tools-heading" className="text-2xl font-black tracking-tight text-slate-950">
-                More ways Etomu helps
+              <h2 id="tools-heading" className="text-2xl font-black tracking-tight text-slate-950 sm:text-3xl">
+                What would you like to do?
               </h2>
-              <p className="mt-1 text-sm text-slate-600">Choose a tool for the next step in your research.</p>
+              <p className="mt-1 text-sm text-slate-600">Pick a starting point. You can come back to the other tools anytime.</p>
             </div>
             {user && (
               <Link href="/dashboard" className="text-sm font-bold text-blue-700 hover:text-blue-900">
@@ -219,40 +230,54 @@ export default function Home() {
           </div>
 
           <div className="grid gap-4 md:grid-cols-3">
-            <button
-              type="button"
-              onClick={() => handleActionClick("/workspace")}
-              className="group rounded-2xl border border-slate-200 bg-white p-6 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-md"
-            >
-              <span className="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-lg text-blue-700" aria-hidden="true">✎</span>
-              <h3 className="text-lg font-extrabold text-slate-950">Write your research</h3>
-              <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                Build and edit your project with chapter guidance and university formatting.
+            <article className="group flex flex-col !rounded-2xl border border-slate-200 bg-white p-6 shadow-sm transition-all hover:-translate-y-1 hover:border-blue-300 hover:shadow-lg">
+              <span className="mb-5 inline-flex h-12 w-12 items-center justify-center !rounded-xl bg-blue-50 text-xl text-blue-700" aria-hidden="true">✎</span>
+              <p className="text-xs font-bold uppercase tracking-[0.14em] text-blue-700">01 · Start here</p>
+              <h3 className="mt-2 text-xl font-extrabold text-slate-950">Write your research</h3>
+              <p className="mt-2 flex-1 text-sm leading-relaxed text-slate-600">
+                Add your topic and university guide. Draft, edit, and export your project in one workspace.
               </p>
-            </button>
+              <button
+                type="button"
+                onClick={() => handleActionClick(resumeProject
+                  ? `/workspace?id=${encodeURIComponent(resumeProject.id)}`
+                  : "/workspace")}
+                className="mt-6 inline-flex min-h-11 items-center justify-center gap-2 self-start !rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-blue-800"
+              >
+                {resumeProject ? "Continue project" : "Start a project"} <span aria-hidden="true">→</span>
+              </button>
+            </article>
 
-            <Link
-              href="/originality"
-              className="group rounded-2xl border border-slate-200 bg-white p-6 shadow-sm transition-all hover:-translate-y-0.5 hover:border-cyan-300 hover:shadow-md"
-            >
-              <span className="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-50 text-lg text-cyan-700" aria-hidden="true">✓</span>
-              <h3 className="text-lg font-extrabold text-slate-950">Review flagged text</h3>
-              <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                Review similarity feedback and suggested revisions before you use them.
+            <article className="group flex flex-col !rounded-2xl border border-slate-200 bg-white p-6 shadow-sm transition-all hover:-translate-y-1 hover:border-cyan-300 hover:shadow-lg">
+              <span className="mb-5 inline-flex h-12 w-12 items-center justify-center !rounded-xl bg-cyan-50 text-xl text-cyan-700" aria-hidden="true">✓</span>
+              <p className="text-xs font-bold uppercase tracking-[0.14em] text-cyan-700">02 · Review</p>
+              <h3 className="mt-2 text-xl font-extrabold text-slate-950">Check your writing</h3>
+              <p className="mt-2 flex-1 text-sm leading-relaxed text-slate-600">
+                Review similarity reports and improve clarity while preserving your meaning and citations.
               </p>
-            </Link>
+              <Link
+                href="/originality"
+                className="mt-6 inline-flex min-h-11 items-center justify-center gap-2 self-start !rounded-lg border border-cyan-200 bg-cyan-50 px-4 py-2.5 text-sm font-bold text-cyan-900 transition-colors hover:bg-cyan-100"
+              >
+                Review writing <span aria-hidden="true">→</span>
+              </Link>
+            </article>
 
-            <button
-              type="button"
-              onClick={() => handleActionClick("/data-collector")}
-              className="group rounded-2xl border border-slate-200 bg-white p-6 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-amber-300 hover:shadow-md"
-            >
-              <span className="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-lg text-amber-700" aria-hidden="true">⌁</span>
-              <h3 className="text-lg font-extrabold text-slate-950">Collect research data</h3>
-              <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                Share a mobile questionnaire and review responses in one place.
+            <article className="group flex flex-col !rounded-2xl border border-slate-200 bg-white p-6 shadow-sm transition-all hover:-translate-y-1 hover:border-amber-300 hover:shadow-lg">
+              <span className="mb-5 inline-flex h-12 w-12 items-center justify-center !rounded-xl bg-amber-50 text-xl text-amber-700" aria-hidden="true">⌁</span>
+              <p className="text-xs font-bold uppercase tracking-[0.14em] text-amber-700">03 · Field work</p>
+              <h3 className="mt-2 text-xl font-extrabold text-slate-950">Collect responses</h3>
+              <p className="mt-2 flex-1 text-sm leading-relaxed text-slate-600">
+                Turn a questionnaire into a shareable link and review submitted responses.
               </p>
-            </button>
+              <button
+                type="button"
+                onClick={() => handleActionClick("/data-collector")}
+                className="mt-6 inline-flex min-h-11 items-center justify-center gap-2 self-start !rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm font-bold text-amber-900 transition-colors hover:bg-amber-100"
+              >
+                Open Data Collector <span aria-hidden="true">→</span>
+              </button>
+            </article>
           </div>
         </section>
       </div>

@@ -139,6 +139,9 @@ export async function POST(req: Request) {
         `Your Etomu verification code is ${otp}. It expires in 5 minutes.`
       );
     } catch (error) {
+      await userRef.update({ otpData: FieldValue.delete() }).catch((cleanupError) => {
+        console.error("Failed to clear OTP state after SMS delivery failure:", cleanupError);
+      });
       if (error instanceof MarzSmsConfigurationError) {
         console.error("MarzSMS configuration error:", error.message);
         return NextResponse.json({ error: "Phone verification is temporarily unavailable." }, { status: 503 });

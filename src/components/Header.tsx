@@ -63,25 +63,33 @@ export default function Header() {
     <Link
       href="/"
       className="flex items-center gap-3"
+      aria-label="Etomu Research home"
       onClick={() => setIsMobileMenuOpen(false)}
     >
       <img
         src="/logo.png"
-        alt="Etomu Research Logo"
+        alt=""
+        aria-hidden="true"
         className="w-10 h-10 object-contain"
       />
 
-      <div className="flex items-baseline gap-1.5">
-        <span className="text-3xl sm:text-4xl font-black tracking-tighter leading-none lowercase">
+      <div className="flex items-baseline gap-1">
+        <span aria-hidden="true" className="font-sans text-2xl font-black tracking-tighter leading-none lowercase sm:text-3xl">
           <span className="text-[#4285F4]">e</span>
           <span className="text-[#EA4335]">t</span>
-          <span className="text-[#FBBC05]">o</span>
-          <span className="text-[#34A853]">m</span>
-          <span className="text-[#9333EA]">u</span>
+          <span className="text-[#EA580C]">o</span>
+          <span className="text-[#15803D]">m</span>
+          <span className="text-[#7E22CE]">u</span>
         </span>
-
-        <span className="bg-gradient-to-r from-[#b45309] via-[#7e22ce] to-[#1d4ed8] bg-clip-text font-serif text-lg font-bold italic tracking-wide text-transparent sm:text-xl">
-          Research
+        <span aria-hidden="true" className="font-sans text-2xl font-black tracking-tighter leading-none sm:text-3xl">
+          <span className="text-[#2563EB]">R</span>
+          <span className="text-[#E11D48]">e</span>
+          <span className="text-[#EA580C]">s</span>
+          <span className="text-[#15803D]">e</span>
+          <span className="text-[#7E22CE]">a</span>
+          <span className="text-[#0891B2]">r</span>
+          <span className="text-[#2563EB]">c</span>
+          <span className="text-[#E11D48]">h</span>
         </span>
       </div>
     </Link>

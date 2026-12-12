@@ -1,5 +1,7 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { NextResponse } from "next/server";
+import { getAuthenticatedUserId } from "@/lib/server-auth";
+import { getAdminDb } from "@/lib/firebase-admin";
 
 // Initialize AI without binding a specific model globally
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
@@ -11,9 +13,8 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function generateSummaryWithResiliency(prompt: string) {
   // The Corrected Etomu Cascade
 const cascade = [
-  "gemini-3.1-pro-preview", // Note the -preview suffix!
   "gemini-2.5-pro",
-  "gemini-3.5-flash" 
+  "gemini-2.5-flash"
 ];
 
   const MAX_RETRIES_PER_MODEL = 2; 
@@ -55,10 +56,36 @@ const cascade = [
 
 export async function POST(req: Request) {
   try {
-    const { responses, questionCount } = await req.json();
+    const userId = await getAuthenticatedUserId(req);
+    if (!userId) {
+      return NextResponse.json({ error: "Sign in to generate a response summary." }, { status: 401 });
+    }
+    const body = await req.json();
+    const { instrumentId, responses, questionCount } = body;
+    if (
+      typeof instrumentId !== "string" ||
+      !instrumentId.trim() ||
+      instrumentId.includes("/") ||
+      !Array.isArray(responses) ||
+      !Number.isSafeInteger(questionCount) ||
+      questionCount < 1 ||
+      questionCount > 100
+    ) {
+      return NextResponse.json({ error: "A valid instrument and response set are required." }, { status: 400 });
+    }
 
-    if (!responses || responses.length === 0) {
+    const instrumentSnapshot = await getAdminDb().collection("instruments").doc(instrumentId).get();
+    if (!instrumentSnapshot.exists) {
+      return NextResponse.json({ error: "Research instrument not found." }, { status: 404 });
+    }
+    if (instrumentSnapshot.data()?.userId !== userId) {
+      return NextResponse.json({ error: "You do not have access to this research instrument." }, { status: 403 });
+    }
+    if (responses.length === 0) {
       return NextResponse.json({ error: "Not enough data to analyze yet." }, { status: 400 });
+    }
+    if (responses.length > 10_000) {
+      return NextResponse.json({ error: "This response set is too large to summarize." }, { status: 413 });
     }
 
     const prompt = `

@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { NextResponse } from "next/server";
+import { getAuthenticatedUserId } from "@/lib/server-auth";
 
 // Initialize AI without binding a specific model globally
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
@@ -11,9 +12,8 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function remediateDocumentWithResiliency(promptParts: any[], temperature: number) {
   // The Corrected Etomu Cascade
   const cascade = [
-    "gemini-3.1-pro-preview", // Note the -preview suffix!
     "gemini-2.5-pro",
-    "gemini-3.5-flash" 
+    "gemini-2.5-flash"
   ];
 
   const MAX_RETRIES_PER_MODEL = 2; 
@@ -60,6 +60,8 @@ async function remediateDocumentWithResiliency(promptParts: any[], temperature: 
 
 export async function POST(req: Request) {
   try {
+    const userId = await getAuthenticatedUserId(req);
+    if (!userId) return NextResponse.json({ error: "Sign in to revise an academic document." }, { status: 401 });
     const formData = await req.formData();
     const file = formData.get("file") as File;
     const type = formData.get("type") as string;
@@ -68,25 +70,27 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "No file uploaded." }, { status: 400 });
     }
 
-    // Determine the required creativity level based on the bypass type
-    const temperature = type === "ai_bypass" ? 0.85 : 0.4;
+    if (!["academic_edit", "citation_edit"].includes(type)) {
+      return NextResponse.json({ error: "Choose a supported academic revision type." }, { status: 400 });
+    }
+    const temperature = type === "academic_edit" ? 0.35 : 0.2;
 
     const mimeType = file.type;
     const arrayBuffer = await file.arrayBuffer();
     const base64Data = Buffer.from(arrayBuffer).toString("base64");
 
     let specificRules = "";
-    if (type === "ai_bypass") {
+    if (type === "academic_edit") {
       specificRules = `
-      1. REWRITE AI-FLAGGED TEXT: Visually scan the PDF. Focus ONLY on text with cyan, light blue, or purple background highlights. Rewrite these specific sections to sound entirely human and bypass AI detection systems.
-      2. MAXIMIZE BURSTINESS: Drastically vary sentence lengths. Mix very short, punchy 5-word sentences with long, complex 30-word sentences.
-      3. BANNED WORDS: Do NOT use recognizable AI words such as: delve, tapestry, crucial, underscore, multifaceted, paradigm, comprehensive, or testament.
+      1. REVIEW FLAGGED TEXT: Visually scan the PDF and improve the clarity and academic tone of highlighted passages.
+      2. PRESERVE MEANING: Do not alter factual claims or add unsupported interpretations.
+      3. DO NOT MANIPULATE DETECTORS: This operation is for legitimate academic revision only.
       `;
     } else {
       specificRules = `
-      1. REWRITE PLAGIARISM-FLAGGED TEXT: Visually scan the PDF. Focus ONLY on text with red, pink, orange, or yellow background highlights. Rewrite these specific sections to reduce n-gram similarity matching to 0% for originality checkers.
-      2. STRUCTURAL DISRUPTION: Change sentence structures completely (active to passive, split/merge sentences) and replace common vocabulary with academic synonyms.
-      3. CITATION PROTECTION: You MUST preserve all in-text citations exactly as they appear, including names and dates formatted as (Author, Year).
+      1. REVIEW FLAGGED TEXT: Visually scan the PDF and improve the clarity of passages with red, pink, orange, or yellow highlights.
+      2. PRESERVE CITATIONS: Keep all in-text citations exactly as they appear.
+      3. DO NOT CLAIM SCORE REMOVAL: This operation is for legitimate academic review, not detector or score manipulation.
       `;
     }
 

@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { NextResponse } from "next/server";
+import { getAuthenticatedUserId } from "@/lib/server-auth";
 
 // Initialize Gemini using the server-side key
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
@@ -11,9 +12,8 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function extractHighlightsWithResiliency(promptParts: any[]) {
   // THE ETOMU CASCADE: Top-tier intelligence first, stable fallback, fast cheap fallback
   const cascade = [
-    "gemini-3.1-pro-preview", 
-    "gemini-2.5-pro", 
-    "gemini-3.5-flash"
+    "gemini-2.5-pro",
+    "gemini-2.5-flash"
   ];
   
   const MAX_RETRIES_PER_MODEL = 2; 
@@ -56,6 +56,8 @@ async function extractHighlightsWithResiliency(promptParts: any[]) {
 
 export async function POST(req: Request) {
   try {
+    const userId = await getAuthenticatedUserId(req);
+    if (!userId) return NextResponse.json({ error: "Sign in to analyze a Turnitin report." }, { status: 401 });
     // 1. Grab the uploaded PDF from the form data
     const formData = await req.formData();
     const file = formData.get("file") as File;

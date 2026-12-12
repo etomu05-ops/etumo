@@ -13,10 +13,10 @@ import TermsConsentModal from "@/components/TermsConsentModal";
 import OperationConfirmModal, { OperationQuote } from "@/components/OperationConfirmModal";
 import SmsVerificationGate from "@/components/SmsVerificationGate";
 import DocumentAnalysisPanel from "@/components/DocumentAnalysisPanel";
-import SupervisorCollectionsPanel from "@/components/SupervisorCollectionsPanel";
 import PaymentModal from "@/components/PaymentModal";
 import { getSectionGenerationCost, OPERATION_TARIFFS } from "@/lib/pricing";
 import { PAYMENT_PRODUCTS, type PaymentProductId } from "@/lib/payment-products";
+import { readApiBody, readApiResponse } from "@/lib/client-api";
 import type { GuidelinesProfile } from "@/types";
 
 const ResearchEditor = dynamic(() => import("@/components/ResearchEditor"), {
@@ -81,6 +81,7 @@ function WorkspaceContent() {
 
   const [project, setProject] = useState<ProjectData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [setupOption, setSetupOption] = useState<"guidelines" | "documents" | null>(null);
 
   const [generatingKey, setGeneratingKey] = useState<string | null>(null);
   const [previewChapter, setPreviewChapter] = useState<string | null>(null);
@@ -107,6 +108,7 @@ function WorkspaceContent() {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [accessError, setAccessError] = useState<string | null>(null);
   const [creditBalance, setCreditBalance] = useState<number | null>(null);
+  const [creditBalanceLoading, setCreditBalanceLoading] = useState(true);
   const [creditBalanceError, setCreditBalanceError] = useState<string | null>(null);
   const [phoneVerified, setPhoneVerified] = useState<boolean | null>(null);
   const [smsVerificationOpen, setSmsVerificationOpen] = useState(false);
@@ -120,22 +122,51 @@ function WorkspaceContent() {
   const [topUpDialogOpen, setTopUpDialogOpen] = useState(false);
   const [topUpProductId, setTopUpProductId] = useState<PaymentProductId | null>(null);
 
-  const handleCreditTopUpSuccess = useCallback(async () => {
-    setTopUpProductId(null);
+  const refreshCreditBalance = useCallback(async (isActive: () => boolean = () => true) => {
+    if (!auth.currentUser) {
+      if (isActive()) {
+        setCreditBalance(null);
+        setPhoneVerified(null);
+        setCreditBalanceLoading(false);
+      }
+      return;
+    }
+
+    if (isActive()) {
+      setCreditBalanceLoading(true);
+      setCreditBalanceError(null);
+    }
     try {
       const idToken = await auth.currentUser?.getIdToken();
       if (!idToken) throw new Error("Please sign in again to refresh your credit balance.");
       const response = await fetch("/api/credits/balance", {
         headers: { Authorization: `Bearer ${idToken}` },
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Unable to refresh your credit balance.");
-      setCreditBalance(data.creditBalance);
-      setCreditBalanceError(null);
+      const data = await readApiResponse<{ creditBalance: number; phoneVerified?: boolean }>(
+        response,
+        "We couldn't load your credits. Please try again."
+      );
+      if (!Number.isSafeInteger(data.creditBalance) || data.creditBalance < 0) {
+        throw new Error("Your credit balance couldn't be verified. Please try again.");
+      }
+      if (isActive()) {
+        setCreditBalance(data.creditBalance);
+        setPhoneVerified(data.phoneVerified === true);
+        setCreditBalanceError(null);
+      }
     } catch (error) {
-      setCreditBalanceError(error instanceof Error ? error.message : "Unable to refresh your credit balance.");
+      if (isActive()) {
+        setCreditBalanceError(error instanceof Error ? error.message : "We couldn't load your credits. Please try again.");
+      }
+    } finally {
+      if (isActive()) setCreditBalanceLoading(false);
     }
   }, []);
+
+  const handleCreditTopUpSuccess = useCallback(async () => {
+    setTopUpProductId(null);
+    await refreshCreditBalance();
+  }, [refreshCreditBalance]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -151,36 +182,18 @@ function WorkspaceContent() {
   }, [projectId, router]);
 
   useEffect(() => {
+    if (!currentUserId) {
+      setCreditBalance(null);
+      setPhoneVerified(null);
+      setCreditBalanceLoading(false);
+      return;
+    }
     let active = true;
-    const fetchBalance = async () => {
-      if (!currentUserId || !auth.currentUser) {
-        setCreditBalance(null);
-        setPhoneVerified(null);
-        return;
-      }
-      try {
-        const idToken = await auth.currentUser.getIdToken();
-        const response = await fetch("/api/credits/balance", {
-          headers: { Authorization: `Bearer ${idToken}` },
-        });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Unable to load credit balance.");
-        if (active) {
-          setCreditBalance(data.creditBalance);
-          setPhoneVerified(data.phoneVerified === true);
-          setCreditBalanceError(null);
-        }
-      } catch (error) {
-        if (active) {
-          setCreditBalanceError(error instanceof Error ? error.message : "Unable to load credit balance.");
-        }
-      }
-    };
-    void fetchBalance();
+    void refreshCreditBalance(() => active);
     return () => {
       active = false;
     };
-  }, [currentUserId]);
+  }, [currentUserId, refreshCreditBalance]);
 
   useEffect(() => {
     let active = true;
@@ -261,36 +274,12 @@ function WorkspaceContent() {
     const docRef = doc(db, "projects", projectId);
     const docSnap = await getDoc(docRef);
     if (docSnap.exists()) setProject(docSnap.data() as ProjectData);
-    const idToken = await auth.currentUser?.getIdToken();
-    if (idToken) {
-      const response = await fetch("/api/credits/balance", {
-        headers: { Authorization: `Bearer ${idToken}` },
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setCreditBalance(data.creditBalance);
-        setPhoneVerified(data.phoneVerified === true);
-        setCreditBalanceError(null);
-      }
-    }
+    await refreshCreditBalance();
   };
 
   const handlePhoneVerificationSuccess = async () => {
     setSmsVerificationOpen(false);
-    try {
-      const idToken = await auth.currentUser?.getIdToken();
-      if (!idToken) throw new Error("Please sign in again to refresh your credit balance.");
-      const response = await fetch("/api/credits/balance", {
-        headers: { Authorization: `Bearer ${idToken}` },
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Unable to refresh your credit balance.");
-      setCreditBalance(data.creditBalance);
-      setPhoneVerified(data.phoneVerified === true);
-      setCreditBalanceError(null);
-    } catch (error) {
-      setCreditBalanceError(error instanceof Error ? error.message : "Unable to refresh your credit balance.");
-    }
+    await refreshCreditBalance();
   };
 
   const handleInitiateProjectCreation = async (e: React.FormEvent) => {
@@ -335,15 +324,8 @@ function WorkspaceContent() {
     ? profileStructure
     : project?.guidelines?.isCustomized
       ? project.guidelines.structure
-      : [
-          { key: "guidelines", label: "Faculty Guidelines" },
-          ...Object.keys(project?.content || {})
-            .filter((key) => key !== "guidelines")
-            .map((key) => ({
-              key,
-              label: key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (letter) => letter.toUpperCase()),
-            })),
-        ];
+      : [];
+  const workspaceStructure = currentStructure.filter((section) => section.key !== "guidelines");
   const currentExportCost = exportDialog?.chapterKey === null
     ? OPERATION_TARIFFS.cleanFullDocumentExport
     : OPERATION_TARIFFS.cleanSingleSectionExport;
@@ -368,7 +350,7 @@ function WorkspaceContent() {
     return true;
   };
 
-  const firstUngeneratedIndex = currentStructure.findIndex(
+  const firstUngeneratedIndex = workspaceStructure.findIndex(
     (c) => c.key !== "guidelines" && !generatedChapters.includes(c.key)
   );
 
@@ -399,7 +381,7 @@ function WorkspaceContent() {
         body: JSON.stringify({ projectId, chapterKey, expectedCredits }),
       });
 
-      const data = await res.json();
+      const data = await readApiBody(res) || {};
 
       if (!res.ok) {
         if (showTermsConsentIfRequired(data)) return;
@@ -415,16 +397,21 @@ function WorkspaceContent() {
         }
         if (res.status === 402) {
           throw new Error(
-            `${data.error} Required: ${data.requiredCredits} credits. Available: ${data.availableCredits}.`
+            `${typeof data.error === "string" ? data.error : "Not enough credits."} Required: ${data.requiredCredits ?? "?"} credits. Available: ${data.availableCredits ?? "?"}.`
           );
         }
-        throw new Error(data.error || "Failed to generate chapter.");
+        throw new Error(
+          typeof data.error === "string"
+            ? data.error
+            : `We couldn't draft this chapter. Please try again (HTTP ${res.status}).`
+        );
       }
 
-      if (Number.isSafeInteger(data.creditBalance) && data.creditBalance >= 0) {
+      if (typeof data.creditBalance === "number" &&
+        Number.isSafeInteger(data.creditBalance) && data.creditBalance >= 0) {
         setCreditBalance(data.creditBalance);
       }
-      if (data.chapterContent) {
+      if (typeof data.chapterContent === "string" && data.chapterContent) {
         const cleanContent = data.chapterContent.replace(/\*/g, "");
 
         setProject((prev) => {
@@ -466,9 +453,11 @@ function WorkspaceContent() {
         },
         body: JSON.stringify({ ...input, projectId }),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Unable to calculate the operation cost.");
-      setOperationQuote(data as OperationQuote);
+      const data = await readApiResponse<OperationQuote>(
+        response,
+        "We couldn't calculate the operation cost. Please try again."
+      );
+      setOperationQuote(data);
       setPendingOperation(pending);
     } catch (error) {
       alert(error instanceof Error ? error.message : "Unable to calculate the operation cost.");
@@ -617,19 +606,26 @@ function WorkspaceContent() {
         body: formData,
       });
 
-      const data = await res.json();
+      const data = await readApiBody(res) || {};
       if (!res.ok && showTermsConsentIfRequired(data)) return;
       if (res.status === 402) {
         throw new Error(
-          `${data.error} Required: ${data.requiredCredits} credits. Available: ${data.availableCredits}.`
+          `${typeof data.error === "string" ? data.error : "Not enough credits."} Required: ${data.requiredCredits ?? "?"} credits. Available: ${data.availableCredits ?? "?"}.`
         );
       }
-      if (!res.ok) throw new Error(data.error || "Failed to apply corrections.");
-      if (Number.isSafeInteger(data.creditBalance) && data.creditBalance >= 0) {
+      if (!res.ok) {
+        throw new Error(
+          typeof data.error === "string"
+            ? data.error
+            : `We couldn't apply these changes. Please try again (HTTP ${res.status}).`
+        );
+      }
+      if (typeof data.creditBalance === "number" &&
+        Number.isSafeInteger(data.creditBalance) && data.creditBalance >= 0) {
         setCreditBalance(data.creditBalance);
       }
 
-      if (data.updatedContent) {
+      if (typeof data.updatedContent === "string" && data.updatedContent) {
         const cleanContent = data.updatedContent.replace(/\*/g, "");
 
         setProject(prev => prev ? { 
@@ -890,9 +886,24 @@ function WorkspaceContent() {
             {project.course || "Research"} Workspace
           </span>
           <span className="rounded-full bg-blue-50 px-3 py-1 text-[10px] font-bold uppercase tracking-widest text-blue-700">
-            {creditBalance === null ? "Credits unavailable" : `${creditBalance} credits`}
+            {creditBalance === null
+              ? creditBalanceLoading ? "Loading credits..." : "Credits not loaded"
+              : `${creditBalance} credits`}
           </span>
         </div>
+        {creditBalanceError && (
+          <p role="alert" className="mb-3 flex items-center gap-2 text-sm text-red-700">
+              <span><strong>Credit balance unavailable.</strong> Saving, editing, previewing, and free exports still work.</span>
+            <button
+              type="button"
+              onClick={() => void refreshCreditBalance()}
+              disabled={creditBalanceLoading}
+              className="font-bold underline disabled:opacity-50"
+            >
+              {creditBalanceLoading ? "Retrying..." : "Retry"}
+            </button>
+          </p>
+        )}
         <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-gray-900 leading-snug text-left">
           {project.topic}
         </h1>
@@ -960,51 +971,109 @@ function WorkspaceContent() {
         </div>
       </div>
 
-      <DocumentAnalysisPanel
-        projectId={projectId}
-        sections={currentStructure
-          .filter((section) => section.key !== "guidelines" && Boolean(project.content[section.key]))
-          .map(({ key, label }) => ({ key, label }))}
-        guidelinesAvailable={isGuidelinesUploaded}
-        acceptedTerms={acceptedTerms}
-        onTermsRequired={() => setTermsDialogOpen(true)}
-        onBalanceChanged={setCreditBalance}
-        onInsert={(sectionKey, text) => {
-          setAnalysisAppendText(text);
-          setPreviewChapter(sectionKey);
-          setIsEditingSection(true);
-        }}
-      />
+      <section className="mb-8 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6">
+        <div>
+          <h2 className="text-xl font-black text-gray-900">Set up this research project</h2>
+          <p className="mt-1 text-sm text-gray-600">
+            Choose the setup that matches what you have. Guidelines create the chapter plan; research documents are optional.
+          </p>
+        </div>
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          <button
+            type="button"
+            aria-pressed={setupOption === "guidelines"}
+            onClick={() => setSetupOption(setupOption === "guidelines" ? null : "guidelines")}
+            className={`rounded-xl border p-4 text-left transition-colors ${
+              setupOption === "guidelines"
+                ? "border-amber-500 bg-amber-50 ring-1 ring-amber-500"
+                : "border-gray-200 hover:border-amber-400 hover:bg-amber-50/50"
+            }`}
+          >
+            <span className="block text-xs font-bold uppercase tracking-wider text-amber-700">Option 1 · Recommended</span>
+            <span className="mt-1 block font-bold text-gray-900">Add your university guidelines</span>
+            <span className="mt-1 block text-sm text-gray-600">
+              Upload your faculty manual so Etomu can build the right chapter plan and formatting.
+            </span>
+            {isGuidelinesUploaded && (
+              <span className="mt-2 block text-xs font-bold text-green-700">Guidelines already set up</span>
+            )}
+          </button>
+          <button
+            type="button"
+            aria-pressed={setupOption === "documents"}
+            onClick={() => setSetupOption(setupOption === "documents" ? null : "documents")}
+            className={`rounded-xl border p-4 text-left transition-colors ${
+              setupOption === "documents"
+                ? "border-blue-500 bg-blue-50 ring-1 ring-blue-500"
+                : "border-gray-200 hover:border-blue-400 hover:bg-blue-50/50"
+            }`}
+          >
+            <span className="block text-xs font-bold uppercase tracking-wider text-blue-700">Option 2 · Optional</span>
+            <span className="mt-1 block font-bold text-gray-900">Upload research documents</span>
+            <span className="mt-1 block text-sm text-gray-600">
+              Add source PDFs or text files to review and analyze for your project.
+            </span>
+          </button>
+        </div>
 
-      <SupervisorCollectionsPanel
-        projectId={projectId}
-        sections={currentStructure
-          .filter((section) => section.key !== "guidelines" && Boolean(project.content[section.key]))
-          .map(({ key, label }) => ({ key, label }))}
-        creditBalance={creditBalance}
-        acceptedTerms={acceptedTerms}
-        onTermsRequired={() => setTermsDialogOpen(true)}
-        onBalanceChanged={setCreditBalance}
-      />
+        {setupOption === "guidelines" && (
+          <div className="mt-5 border-t border-gray-100 pt-5">
+            <GuidelineUploader
+              projectId={projectId as string}
+              onComplete={handleGuidelinesComplete}
+              onBeforeUpload={requestPaidOperation}
+              onTermsRequired={() => {
+                setAcceptedTerms(false);
+                setTermsDialogOpen(true);
+              }}
+            />
+          </div>
+        )}
+        {setupOption === "documents" && (
+          <div className="mt-5 border-t border-gray-100 pt-5">
+            <DocumentAnalysisPanel
+              projectId={projectId as string}
+              sections={workspaceStructure
+                .filter((section) => Boolean(project.content[section.key]))
+                .map(({ key, label }) => ({ key, label }))}
+              guidelinesAvailable={isGuidelinesUploaded}
+              acceptedTerms={acceptedTerms}
+              onTermsRequired={() => setTermsDialogOpen(true)}
+              onBalanceChanged={setCreditBalance}
+              onInsert={(sectionKey, text) => {
+                setAnalysisAppendText(text);
+                setPreviewChapter(sectionKey);
+                setIsEditingSection(true);
+              }}
+            />
+          </div>
+        )}
+      </section>
+
+      {!isGuidelinesUploaded && (
+        <p className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          To create and generate your chapter plan, add your university guidelines using Option 1. You can upload and review research sources with Option 2 at any time.
+        </p>
+      )}
 
       <div className="space-y-4">
-        {currentStructure.map((chapter, index) => {
+        {workspaceStructure.map((chapter, index) => {
           const isGenerated = generatedChapters.includes(chapter.key);
-          const isGuidelinesStep = chapter.key === "guidelines";
 
           let isLocked = false;
-          if (!isGuidelinesUploaded && !isGuidelinesStep && !isGenerated) {
-            isLocked = true;
-          } else if (!isGenerated && firstUngeneratedIndex !== -1 && index > firstUngeneratedIndex) {
+          if (
+            (!isGuidelinesUploaded && !isGenerated) ||
+            (!isGenerated && firstUngeneratedIndex !== -1 && index > firstUngeneratedIndex)
+          ) {
             isLocked = true;
           }
 
-          const isNextUp = !isGenerated && !isLocked && !isGuidelinesStep;
+          const isNextUp = !isGenerated && !isLocked;
 
           let bgClass = 'bg-gray-50 border-gray-200 opacity-80';
-          if ((isGuidelinesStep && isGuidelinesUploaded) || (isGenerated && !isGuidelinesStep)) {
+          if (isGenerated) {
             bgClass = 'bg-green-50 border-green-200';
-          } else if (isNextUp || (isGuidelinesStep && !isGuidelinesUploaded)) {
+          } else if (isNextUp) {
             bgClass = 'bg-orange-50 border-orange-300 shadow-md ring-1 ring-orange-500/20';
           }
 
@@ -1025,10 +1094,10 @@ function WorkspaceContent() {
                     <h3 className={`font-bold sm:text-lg tracking-tight ${isLocked ? 'text-gray-500' : 'text-gray-900'}`}>
                       {chapter.label}
                     </h3>
-                    {((isGuidelinesStep && isGuidelinesUploaded) || (isGenerated && !isGuidelinesStep)) && (
+                    {isGenerated && (
                       <span className="bg-green-200 text-green-800 text-[10px] font-black px-2 py-0.5 rounded uppercase tracking-widest">DONE</span>
                     )}
-                    {isGenerated && !isGuidelinesStep && (
+                    {isGenerated && (
                       <span className="bg-blue-100 text-blue-700 text-[10px] font-black px-2 py-0.5 rounded uppercase tracking-widest">Saved & Available</span>
                     )}
                     {isLocked && (
@@ -1037,27 +1106,11 @@ function WorkspaceContent() {
                       </svg>
                     )}
                   </div>
-                  <p className="text-xs text-gray-500">
-                    {isGuidelinesStep ? "Configures AI formatting" : "Academic drafting phase"}
-                  </p>
+                  <p className="text-xs text-gray-500">Academic drafting phase</p>
                 </div>
 
                 <div className="shrink-0 flex items-center justify-start sm:justify-end mt-2 sm:mt-0">
-                  {isGuidelinesStep ? (
-                    isGuidelinesUploaded ? (
-                      <span className="text-xs font-bold text-green-600 border border-green-200 bg-white px-3 py-2 rounded-lg">Learned ✓</span>
-                    ) : (
-                      <GuidelineUploader
-                        projectId={projectId as string}
-                        onComplete={handleGuidelinesComplete}
-                        onBeforeUpload={requestPaidOperation}
-                        onTermsRequired={() => {
-                          setAcceptedTerms(false);
-                          setTermsDialogOpen(true);
-                        }}
-                      />
-                    )
-                  ) : isGenerated ? (
+                  {isGenerated ? (
                     <div className="flex items-center gap-2">
                       <button 
                         onClick={(e) => { e.stopPropagation(); setPreviewChapter(chapter.key); }}
@@ -1178,6 +1231,12 @@ function WorkspaceContent() {
               sectionKey={previewChapter}
               initialText={project.content[previewChapter] || ""}
               appendTextOnLoad={analysisAppendText}
+              reviewSections={workspaceStructure
+                .filter((section) => Boolean(project.content[section.key]))
+                .map(({ key, label }) => ({ key, label }))}
+              creditBalance={creditBalance}
+              acceptedTerms={acceptedTerms}
+              onBalanceChanged={setCreditBalance}
               onCancel={() => {
                 setIsEditingSection(false);
                 setAnalysisAppendText(undefined);

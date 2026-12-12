@@ -14,9 +14,8 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function parseInstrumentWithResiliency(promptParts: any[]) {
   // The Corrected Etomu Cascade
 const cascade = [
-  "gemini-3.1-pro-preview", // Note the -preview suffix!
   "gemini-2.5-pro",
-  "gemini-3.5-flash" 
+  "gemini-2.5-flash"
 ];
 
   const MAX_RETRIES_PER_MODEL = 2; 

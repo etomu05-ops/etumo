@@ -144,10 +144,13 @@ export default function AnalyticsDashboard({ params }: { params: { id: string } 
     setAiSummary(null);
 
     try {
+      const idToken = await user?.getIdToken();
+      if (!idToken) throw new Error("Please sign in again.");
       const res = await fetch("/api/summarize-responses", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
         body: JSON.stringify({
+          instrumentId: params.id,
           responses,
           questionCount: instrument.questionCount
         }),

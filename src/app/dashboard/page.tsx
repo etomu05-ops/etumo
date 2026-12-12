@@ -6,6 +6,7 @@ import Link from "next/link";
 import { auth, db } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { collection, query, where, getDocs } from "firebase/firestore";
+import SmsVerificationGate from "@/components/SmsVerificationGate";
 
 interface Project {
   id: string;
@@ -21,6 +22,21 @@ interface Instrument {
   status: string;
 }
 
+function dateToMillis(value: unknown): number {
+  if (!value) return 0;
+  if (typeof value === "object" && value !== null && "toMillis" in value) {
+    const millis = (value as { toMillis: () => number }).toMillis();
+    return Number.isFinite(millis) ? millis : 0;
+  }
+  if (typeof value === "number") return value;
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (value instanceof Date) return value.getTime();
+  return 0;
+}
+
 export default function DashboardPage() {
   const router = useRouter();
 
@@ -28,6 +44,10 @@ export default function DashboardPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [instruments, setInstruments] = useState<Instrument[]>([]);
   const [loading, setLoading] = useState(true);
+  const [creditBalance, setCreditBalance] = useState<number | null>(null);
+  const [phoneVerified, setPhoneVerified] = useState<boolean | null>(null);
+  const [smsVerificationOpen, setSmsVerificationOpen] = useState(false);
+  const [creditLoading, setCreditLoading] = useState(true);
 
   // Authenticate and Fetch Data
   useEffect(() => {
@@ -38,6 +58,22 @@ export default function DashboardPage() {
       }
 
       setUser(currentUser);
+      setCreditLoading(true);
+      try {
+        const idToken = await currentUser.getIdToken();
+        const creditResponse = await fetch("/api/credits/balance", {
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        const creditData = await creditResponse.json();
+        if (creditResponse.ok) {
+          setCreditBalance(Number.isSafeInteger(creditData.creditBalance) ? creditData.creditBalance : 0);
+          setPhoneVerified(creditData.phoneVerified === true);
+        }
+      } catch (error) {
+        console.error("Error loading credit balance:", error);
+      } finally {
+        setCreditLoading(false);
+      }
 
       try {
         // Run both queries simultaneously for performance
@@ -71,8 +107,9 @@ export default function DashboardPage() {
           fetchedInstruments.push({ id: doc.id, ...doc.data() } as Instrument);
         });
 
-        // Sort projects by newest first
-        fetchedProjects.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        // Sort projects by newest first. Firestore timestamps, strings, and dates
+        // are all normalized before comparison.
+        fetchedProjects.sort((a, b) => dateToMillis(b.createdAt) - dateToMillis(a.createdAt));
 
         setProjects(fetchedProjects);
         setInstruments(fetchedInstruments);
@@ -87,10 +124,10 @@ export default function DashboardPage() {
     return () => unsubscribe();
   }, [router]);
 
-  const formatDate = (dateString: string) => {
-    if (!dateString) return "Recently";
-    const date = new Date(dateString);
-    return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  const formatDate = (value: unknown) => {
+    const millis = dateToMillis(value);
+    if (!millis) return "Recently";
+    return new Date(millis).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
   };
 
   if (loading) {
@@ -147,6 +184,55 @@ export default function DashboardPage() {
       </div>
 
       <div className="max-w-6xl mx-auto px-4 sm:px-8 mt-10 animate-in fade-in duration-700 delay-100">
+        {smsVerificationOpen && (
+          <SmsVerificationGate
+            onCancel={() => setSmsVerificationOpen(false)}
+            onSuccess={async () => {
+              setSmsVerificationOpen(false);
+              if (!auth.currentUser) return;
+              const idToken = await auth.currentUser.getIdToken();
+              const response = await fetch("/api/credits/balance", {
+                headers: { Authorization: `Bearer ${idToken}` },
+              });
+              const data = await response.json();
+              if (response.ok) {
+                setCreditBalance(data.creditBalance);
+                setPhoneVerified(data.phoneVerified === true);
+              }
+            }}
+          />
+        )}
+
+        <section className="mb-8 rounded-2xl border border-blue-200 bg-gradient-to-r from-white to-blue-50 p-5 shadow-sm sm:flex sm:items-center sm:justify-between sm:gap-6">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-widest text-blue-700">Your credits</p>
+            <h2 className="mt-1 text-2xl font-black text-gray-900">
+              {creditLoading ? "Checking balance..." : `${creditBalance?.toLocaleString() || 0} credits remaining`}
+            </h2>
+            <p className="mt-1 text-sm text-gray-600">
+              {phoneVerified
+                ? "Use credits for AI drafting, revisions, document analysis, and clean exports."
+                : "Verify your phone once to claim 150 free trial credits."}
+            </p>
+          </div>
+          <div className="mt-4 flex flex-wrap gap-3 sm:mt-0 sm:justify-end">
+            {phoneVerified === false && (
+              <button
+                type="button"
+                onClick={() => setSmsVerificationOpen(true)}
+                className="rounded-xl bg-black px-5 py-3 text-xs font-bold uppercase tracking-widest text-white hover:bg-gray-800"
+              >
+                Claim 150 free credits
+              </button>
+            )}
+            <Link
+              href="/pricing"
+              className="rounded-xl border border-gray-300 bg-white px-5 py-3 text-xs font-bold uppercase tracking-widest text-gray-800 hover:bg-gray-50"
+            >
+              View plans
+            </Link>
+          </div>
+        </section>
 
         {/* --- DYNAMIC TOP SECTION --- */}
         {!hasActivity ? (

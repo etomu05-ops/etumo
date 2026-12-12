@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { NextResponse } from "next/server";
+import { getAuthenticatedUserId } from "@/lib/server-auth";
 
 // Initialize AI without binding a specific model globally
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
@@ -11,9 +12,8 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function parseTurnitinWithResiliency(promptParts: any[]) {
   // The Corrected Etomu Cascade
 const cascade = [
-  "gemini-3.1-pro-preview", // Note the -preview suffix!
   "gemini-2.5-pro",
-  "gemini-3.5-flash" 
+  "gemini-2.5-flash"
 ];
 
   const MAX_RETRIES_PER_MODEL = 2; 
@@ -55,6 +55,8 @@ const cascade = [
 
 export async function POST(req: Request) {
   try {
+    const userId = await getAuthenticatedUserId(req);
+    if (!userId) return NextResponse.json({ error: "Sign in to analyze a Turnitin report." }, { status: 401 });
     const formData = await req.formData();
     const file = formData.get("file") as File;
 

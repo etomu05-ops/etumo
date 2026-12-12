@@ -41,6 +41,19 @@ test("credit tariffs accept documented boundaries and reject over-limit operatio
   assert.throws(() => pricing.getSynthesisMatrixCost(1), RangeError);
 });
 
+test("API responses turn empty error bodies into actionable messages", async () => {
+  const { readApiResponse } = loadTypeScriptModule("src/lib/client-api.ts");
+
+  await assert.rejects(
+    readApiResponse(new Response("", { status: 500 }), "We couldn't load your credits. Please try again."),
+    /We couldn't load your credits\. Please try again\. \(HTTP 500\)\./
+  );
+  await assert.rejects(
+    readApiResponse(new Response(JSON.stringify({ error: "Authentication required." }), { status: 401 }), "Request failed."),
+    /Authentication required\./
+  );
+});
+
 test("credit allocation spends earliest-expiring promo, trial, remaining promo, then purchased", () => {
   const credits = loadTypeScriptModule("src/lib/credits.ts", {
     "firebase-admin": {},

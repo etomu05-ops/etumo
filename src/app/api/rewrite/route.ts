@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { NextResponse } from "next/server";
+import { getAuthenticatedUserId } from "@/lib/server-auth";
 
 // Initialize AI without binding a specific model globally
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
@@ -11,9 +12,8 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function remediateChunkWithResiliency(prompt: string, temperature: number) {
   // The Corrected Etomu Cascade
 const cascade = [
-  "gemini-3.1-pro-preview", // Note the -preview suffix!
   "gemini-2.5-pro",
-  "gemini-3.5-flash" 
+  "gemini-2.5-flash"
 ];
 
   const MAX_RETRIES_PER_MODEL = 2; 
@@ -60,45 +60,55 @@ const cascade = [
 
 export async function POST(req: Request) {
   try {
+    const userId = await getAuthenticatedUserId(req);
+    if (!userId) {
+      return NextResponse.json({ error: "Sign in to use academic text revision." }, { status: 401 });
+    }
     const { flaggedTexts, type } = await req.json();
 
     if (!flaggedTexts || !Array.isArray(flaggedTexts) || flaggedTexts.length === 0) {
       return NextResponse.json({ error: "No text provided for rewriting." }, { status: 400 });
     }
+    if (flaggedTexts.length > 10 || flaggedTexts.some((text) =>
+      typeof text !== "string" || text.length > 8_000
+    )) {
+      return NextResponse.json({ error: "Submit at most 10 text passages of 8,000 characters or fewer." }, { status: 413 });
+    }
+    if (!["academic_edit", "citation_edit"].includes(type)) {
+      return NextResponse.json({
+        error: "This operation only supports legitimate academic clarity or citation-preserving revision.",
+      }, { status: 400 });
+    }
 
-    // Determine the model parameters based on the bypass type
-    // AI bypass needs high temperature (unpredictability). Plagiarism bypass needs lower temperature (accuracy & citation preservation).
-    const temperature = type === "ai_bypass" ? 0.85 : 0.4;
+    const temperature = type === "academic_edit" ? 0.35 : 0.2;
 
     // We process the array of flagged strings concurrently to speed up the response
     const rewritePromises = flaggedTexts.map(async (text) => {
       try {
         let prompt = "";
 
-        if (type === "ai_bypass") {
+        if (type === "academic_edit") {
           prompt = `
-            You are an expert human academic editor. Rewrite the following text specifically to sound entirely human and bypass AI detection systems.
+            You are an expert academic editor. Improve the following passage for clarity, formality, coherence, and academic tone.
             
             CRITICAL RULES - YOU MUST OBEY THESE STRICTLY:
-            1. Maximize Burstiness: Drastically vary sentence lengths. Mix very short, punchy 5-word sentences with long, complex 30-word sentences.
-            2. Maximize Perplexity: Use less predictable vocabulary while maintaining a formal academic tone.
-            3. Banned Words: Do NOT use recognizable AI words such as: delve, tapestry, crucial, underscore, multifaceted, paradigm, comprehensive, or testament.
-            4. NO CONVERSATIONAL FILLER: Output ONLY the rewritten text. Do not say "Here is the rewritten text", "Sure", or "I have rewritten it". The very first word you output must be the beginning of the academic text.
-            5. NO MARKDOWN: Do not output bolding, italics, or markdown code blocks.
+            1. Preserve the author's meaning and all factual claims.
+            2. Preserve citation text, names, dates, and references exactly.
+            3. Do not claim to bypass detectors or alter similarity scores.
+            4. Output only the revised academic text. No conversational filler or markdown code blocks.
             
             Text to rewrite:
             "${text}"
           `;
-        } else if (type === "plagiarism_bypass") {
+        } else {
           prompt = `
-            You are an expert academic editor. Rewrite the following text specifically to reduce n-gram similarity matching to 0% for originality checkers.
+            You are an expert academic editor. Improve the following passage while protecting citations and attribution.
             
             CRITICAL RULES - YOU MUST OBEY THESE STRICTLY:
-            1. Structural Disruption: Change the sentence structure completely. If active, make it passive (and vice versa). Split long sentences into two, or merge two short ones.
-            2. Synonym Replacement: Swap common verbs and nouns with academic alternatives.
-            3. Citation Protection: You MUST preserve all in-text citations exactly as they appear, including names and dates formatted as (Author, Year).
-            4. NO CONVERSATIONAL FILLER: Output ONLY the rewritten text. Do not say "Here is the rewritten text", "Sure", or "I have rewritten it". The very first word you output must be the beginning of the academic text.
-            5. NO MARKDOWN: Do not output bolding, italics, or markdown code blocks.
+            1. Preserve every in-text citation exactly as written.
+            2. Preserve factual meaning and do not invent sources.
+            3. Improve sentence structure and academic clarity without attempting to manipulate originality tools.
+            4. Output only the revised text. No conversational filler or markdown code blocks.
             
             Text to rewrite:
             "${text}"

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Extension, Node } from "@tiptap/core";
+import { Extension, Node, type JSONContent } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import TextAlign from "@tiptap/extension-text-align";
@@ -14,6 +14,7 @@ import Image from "@tiptap/extension-image";
 import FontFamily from "@tiptap/extension-font-family";
 import TextStyle from "@tiptap/extension-text-style";
 import { auth } from "@/lib/firebase";
+import { readApiBody, readApiResponse } from "@/lib/client-api";
 import { plainTextToEditorDocument } from "@/lib/editor-content";
 import OperationConfirmModal, { OperationQuote } from "@/components/OperationConfirmModal";
 import {
@@ -21,6 +22,7 @@ import {
   parseDocumentSettings,
 } from "@/lib/document-settings";
 import type { DocumentSettings } from "@/lib/document-settings";
+import SupervisorCollectionsPanel from "@/components/SupervisorCollectionsPanel";
 
 interface ResearchEditorProps {
   projectId: string;
@@ -30,6 +32,10 @@ interface ResearchEditorProps {
   onCancel: () => void;
   onTermsRequired: () => void;
   appendTextOnLoad?: string;
+  reviewSections: Array<{ key: string; label: string }>;
+  creditBalance: number | null;
+  acceptedTerms: boolean | null;
+  onBalanceChanged: (balance: number) => void;
 }
 
 type HighlightAction = "quick-edit" | "similarity-polish" | "custom-prompt";
@@ -96,6 +102,10 @@ export default function ResearchEditor({
   onCancel,
   onTermsRequired,
   appendTextOnLoad,
+  reviewSections,
+  creditBalance,
+  acceptedTerms,
+  onBalanceChanged,
 }: ResearchEditorProps) {
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
@@ -119,6 +129,7 @@ export default function ResearchEditor({
   const [requestingAi, setRequestingAi] = useState(false);
   const [rememberQuickEdit, setRememberQuickEdit] = useState(false);
   const [quickEditPreferenceLoaded, setQuickEditPreferenceLoaded] = useState(false);
+  const [showSupervisorCollections, setShowSupervisorCollections] = useState(false);
   const quickEditPreferenceKey = `etomu:quick-edit-confirmation:v1:${projectId}`;
 
   const extensions = useMemo(() => [
@@ -183,8 +194,10 @@ export default function ResearchEditor({
         const response = await fetch(`/api/sections?${params.toString()}`, {
           headers: { Authorization: `Bearer ${idToken}` },
         });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Unable to load saved editor content.");
+        const data = await readApiResponse<{
+          documentSettings: unknown;
+          contentJson?: JSONContent | null;
+        }>(response, "We couldn't load this chapter. Please try again.");
         const savedSettings = parseDocumentSettings(data.documentSettings);
         if (!savedSettings) throw new Error("The saved document settings are invalid.");
         if (active) setDocumentSettings(savedSettings);
@@ -241,8 +254,10 @@ export default function ResearchEditor({
           documentSettings,
         }),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Unable to save this section.");
+      const data = await readApiResponse<{ contentText?: string }>(
+        response,
+        "We couldn't save this chapter. Please try again."
+      );
       if (typeof data.contentText !== "string") {
         throw new Error("The server did not return the saved section text.");
       }
@@ -280,9 +295,10 @@ export default function ResearchEditor({
           ...(action === "custom-prompt" && { prompt: customPrompt.trim() }),
         }),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Unable to calculate the highlight-edit cost.");
-      const quote = data as OperationQuote;
+      const quote = await readApiResponse<OperationQuote>(
+        response,
+        "We couldn't calculate the edit cost. Please try again."
+      );
       const autoApprove = action === "quick-edit" &&
         quickEditPreferenceLoaded &&
         rememberQuickEdit &&
@@ -337,7 +353,7 @@ export default function ResearchEditor({
           ...(action === "custom-prompt" && { prompt }),
         }),
       });
-      const data = await response.json();
+      const data = await readApiBody(response) || {};
       if (data.code === "TERMS_REQUIRED") {
         setOperationQuote(null);
         setPendingAction(null);
@@ -346,7 +362,13 @@ export default function ResearchEditor({
         onTermsRequired();
         return;
       }
-      if (!response.ok) throw new Error(data.error || "Unable to generate an AI edit.");
+      if (!response.ok) {
+        throw new Error(
+          typeof data.error === "string"
+            ? data.error
+            : `We couldn't prepare this edit. Please try again (HTTP ${response.status}).`
+        );
+      }
       if (typeof data.replacement !== "string" || !data.replacement.trim()) {
         throw new Error("The AI did not return a replacement.");
       }
@@ -428,6 +450,14 @@ export default function ResearchEditor({
   return (
     <div className="flex h-full flex-col bg-gray-100">
       <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 bg-white p-3">
+        <button
+          type="button"
+          onClick={() => setShowSupervisorCollections((open) => !open)}
+          aria-expanded={showSupervisorCollections}
+          className="rounded border border-gray-300 px-3 py-1 text-xs font-bold hover:bg-gray-50"
+        >
+          {showSupervisorCollections ? "Close sharing panel" : "Share with supervisor"}
+        </button>
         <button type="button" disabled={!loaded || saving} onClick={() => editor.chain().focus().toggleBold().run()} className="editor-tool font-bold">B</button>
         <button type="button" disabled={!loaded || saving} onClick={() => editor.chain().focus().toggleItalic().run()} className="editor-tool italic">I</button>
         <button type="button" disabled={!loaded || saving} onClick={() => editor.chain().focus().toggleUnderline().run()} className="editor-tool underline">U</button>
@@ -536,6 +566,24 @@ export default function ResearchEditor({
         </div>
         <span className="ml-auto text-xs text-gray-500">{wordCount} words · about {pageEstimate} pages</span>
       </div>
+
+      {showSupervisorCollections && (
+        <div className="max-h-[45vh] overflow-y-auto border-b border-gray-200 bg-gray-50 p-3 sm:p-5">
+          <p className="mx-auto mb-3 max-w-4xl text-xs text-gray-600">
+            Review packs are created from saved sections. Save this section before including its latest changes.
+          </p>
+          <div className="mx-auto max-w-4xl">
+            <SupervisorCollectionsPanel
+              projectId={projectId}
+              sections={reviewSections}
+              creditBalance={creditBalance}
+              acceptedTerms={acceptedTerms}
+              onTermsRequired={onTermsRequired}
+              onBalanceChanged={onBalanceChanged}
+            />
+          </div>
+        </div>
+      )}
 
       <div className="grid gap-3 border-b border-gray-200 bg-white px-3 py-3 sm:grid-cols-2 lg:grid-cols-4">
         <label className="text-xs font-semibold text-gray-600">
