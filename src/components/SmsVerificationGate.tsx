@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { auth } from "@/lib/firebase";
+import { readApiResponse } from "@/lib/client-api";
 
 interface SmsVerificationGateProps {
   onSuccess: () => void;
@@ -31,8 +32,10 @@ export default function SmsVerificationGate({ onSuccess, onCancel }: SmsVerifica
         body: JSON.stringify({ phoneNumber }),
       });
 
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to send verification code.");
+      await readApiResponse<{ success?: boolean }>(
+        res,
+        "We couldn't send the verification code. Check the number and try again."
+      );
 
       setStep("otp");
     } catch (err: any) {
@@ -58,14 +61,15 @@ export default function SmsVerificationGate({ onSuccess, onCancel }: SmsVerifica
         body: JSON.stringify({ code: otp }),
       });
 
-      const data = await res.json();
-
-      if (!res.ok) throw new Error(data.error || "Invalid verification code.");
+      const data = await readApiResponse<{ trialCreditsGranted?: number }>(
+        res,
+        "We couldn't verify that code. Check it and try again."
+      );
 
       if (typeof data.trialCreditsGranted === "number") {
         setError(`Phone verified. ${data.trialCreditsGranted} trial credits were added.`);
       }
-      onSuccess();
+      await onSuccess();
     } catch (err: any) {
       setError(err.message);
     } finally {

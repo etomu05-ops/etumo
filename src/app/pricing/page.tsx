@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { auth } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import PaymentModal from "@/components/PaymentModal";
+import SmsVerificationGate from "@/components/SmsVerificationGate";
 import { CREDIT_PACKAGES, OPERATION_TARIFFS } from "@/lib/pricing";
 import type { PaymentProductId } from "@/lib/payment-products";
 
@@ -41,9 +42,13 @@ export default function PricingPage() {
   const [currentPackageId, setCurrentPackageId] = useState<string | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<PaymentProductId | null>(null);
   const [loading, setLoading] = useState(true);
+  const [signedIn, setSignedIn] = useState(false);
+  const [verificationOpen, setVerificationOpen] = useState(false);
+  const [verificationMessage, setVerificationMessage] = useState<string | null>(null);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setSignedIn(Boolean(user));
       if (!user) {
         setLoading(false);
         return;
@@ -58,6 +63,10 @@ export default function PricingPage() {
           setCreditBalance(data.creditBalance);
           setPhoneVerified(data.phoneVerified === true);
           setCurrentPackageId(data.currentPackageId);
+          if (new URLSearchParams(window.location.search).get("claimTrial") === "1" &&
+            data.phoneVerified !== true) {
+            setVerificationOpen(true);
+          }
         }
       } finally {
         setLoading(false);
@@ -74,8 +83,45 @@ export default function PricingPage() {
     setSelectedProduct(productId);
   };
 
+  const claimTrialCredits = () => {
+    if (!auth.currentUser) {
+      router.push(`/login?redirect=${encodeURIComponent("/pricing?claimTrial=1")}`);
+      return;
+    }
+    if (phoneVerified) {
+      setVerificationMessage("Your phone is already verified. Your trial credits are included in the balance above.");
+      return;
+    }
+    setVerificationOpen(true);
+  };
+
   return (
     <main className="min-h-screen bg-gray-50 pb-20 font-sans text-gray-900">
+      {verificationOpen && (
+        <SmsVerificationGate
+          onCancel={() => setVerificationOpen(false)}
+          onSuccess={async () => {
+            setVerificationOpen(false);
+            setPhoneVerified(true);
+            setVerificationMessage("Phone verified. Checking your updated credit balance...");
+            if (!auth.currentUser) return;
+            try {
+              const idToken = await auth.currentUser.getIdToken();
+              const response = await fetch("/api/credits/balance", {
+                headers: { Authorization: `Bearer ${idToken}` },
+              });
+              const data = await response.json();
+              if (!response.ok) throw new Error("Unable to refresh your credit balance.");
+              setCreditBalance(data.creditBalance);
+              setPhoneVerified(data.phoneVerified === true);
+              setVerificationMessage("Phone verified. Your trial credits are ready to use.");
+            } catch (error) {
+              console.error("Failed to refresh credits after verification:", error);
+              setVerificationMessage("Phone verified. Refresh the page to see your updated credit balance.");
+            }
+          }}
+        />
+      )}
       {selectedProduct && (
         <PaymentModal
           productId={selectedProduct}
@@ -111,21 +157,32 @@ export default function PricingPage() {
       </header>
 
       <div className="mx-auto mt-10 max-w-6xl space-y-12 px-4 sm:px-8">
-        {auth.currentUser && (
+        {signedIn && (
           <section className="rounded-2xl border border-blue-200 bg-blue-50 p-5 sm:flex sm:items-center sm:justify-between">
             <div>
               <p className="text-xs font-bold uppercase tracking-widest text-blue-700">Your remaining credits</p>
               <p className="mt-1 text-3xl font-black text-gray-900">
                 {loading ? "Checking..." : `${creditBalance?.toLocaleString() || 0} credits`}
               </p>
-              {!phoneVerified && (
-                <p className="mt-1 text-sm text-blue-800">You can claim 150 free trial credits from My Projects.</p>
+              {phoneVerified === false && (
+                <p className="mt-1 text-sm text-blue-800">Verify your phone once to claim 150 free trial credits.</p>
               )}
             </div>
-            <Link href="/dashboard" className="mt-4 inline-block rounded-xl bg-black px-5 py-3 text-sm font-bold text-white sm:mt-0">
-              Go to My Projects
-            </Link>
+            {phoneVerified === false && (
+              <button
+                type="button"
+                onClick={claimTrialCredits}
+                className="mt-4 rounded-xl bg-black px-5 py-3 text-sm font-bold text-white hover:bg-gray-800 sm:mt-0"
+              >
+                Verify phone and claim
+              </button>
+            )}
           </section>
+        )}
+        {verificationMessage && (
+          <p role="status" className="rounded-xl border border-green-200 bg-green-50 p-4 text-sm font-semibold text-green-800">
+            {verificationMessage}
+          </p>
         )}
 
         <section>
@@ -147,9 +204,14 @@ export default function PricingPage() {
                 <li>✓ AI drafting and analysis</li>
                 <li>✓ Free watermarked exports</li>
               </ul>
-              <Link href="/dashboard" className="mt-6 block rounded-xl border border-gray-300 px-4 py-3 text-center text-sm font-bold hover:bg-gray-50">
-                {phoneVerified ? "View account" : "Claim free credits"}
-              </Link>
+              <button
+                type="button"
+                onClick={claimTrialCredits}
+                disabled={loading && signedIn}
+                className="mt-6 block w-full rounded-xl border border-gray-300 px-4 py-3 text-center text-sm font-bold hover:bg-gray-50 disabled:opacity-50"
+              >
+                {phoneVerified ? "Trial claimed" : signedIn ? "Verify phone to claim" : "Claim free credits"}
+              </button>
             </article>
 
             {Object.entries(CREDIT_PACKAGES).map(([key, bundle]) => {
