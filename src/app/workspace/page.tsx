@@ -14,7 +14,7 @@ import OperationConfirmModal, { OperationQuote } from "@/components/OperationCon
 import SmsVerificationGate from "@/components/SmsVerificationGate";
 import DocumentAnalysisPanel from "@/components/DocumentAnalysisPanel";
 import PaymentModal from "@/components/PaymentModal";
-import { getSectionGenerationCost, OPERATION_TARIFFS } from "@/lib/pricing";
+import { OPERATION_TARIFFS } from "@/lib/pricing";
 import { PAYMENT_PRODUCTS, type PaymentProductId } from "@/lib/payment-products";
 import { readApiBody, readApiResponse } from "@/lib/client-api";
 import type { GuidelinesProfile } from "@/types";
@@ -47,9 +47,7 @@ interface ProjectData {
   };
 }
 
-type PendingWorkspaceOperation =
-  | { type: "generation"; chapterKey: string }
-  | { type: "correction" };
+type PendingWorkspaceOperation = { type: "correction" };
 
 const generationQuotes = [
   "Synthesizing academic literature...",
@@ -60,19 +58,6 @@ const generationQuotes = [
   "Applying critical analysis...",
   "Drafting final paragraphs..."
 ];
-
-function getTargetWordCount(section: ChapterStructure): number | null {
-  const target =
-    typeof section.targetWordCount === "number"
-      ? section.targetWordCount
-      : section.targetWordCount?.max ??
-        section.targetWordCount?.min ??
-        (typeof section.targetWords === "number"
-          ? section.targetWords
-          : section.targetWords?.max ?? section.targetWords?.min);
-  if (target === undefined || target === null) return null;
-  return Number.isSafeInteger(target) && target > 0 && target <= 4_000 ? target : null;
-}
 
 function WorkspaceContent() {
   const searchParams = useSearchParams();
@@ -360,7 +345,7 @@ function WorkspaceContent() {
     .map(c => project?.content[c.key])
     .join("\n\n\n[PAGE BREAK]\n\n\n");
 
-  const executeGenerateChapter = async (chapterKey: string, expectedCredits: number) => {
+  const executeGenerateChapter = async (chapterKey: string) => {
     if (!requestPaidOperation()) return;
     if (!projectId) return;
     setGeneratingKey(chapterKey);
@@ -379,7 +364,7 @@ function WorkspaceContent() {
           Authorization: `Bearer ${idToken}`,
           "Idempotency-Key": idempotencyKey,
         },
-        body: JSON.stringify({ projectId, chapterKey, expectedCredits }),
+        body: JSON.stringify({ projectId, chapterKey }),
       });
 
       const data = await readApiBody(res) || {};
@@ -441,7 +426,7 @@ function WorkspaceContent() {
   };
 
   const requestOperationQuote = async (
-    input: { operation: "generate-section" | "supervisor-revision"; chapterKey: string },
+    input: { operation: "supervisor-revision"; chapterKey: string },
     pending: PendingWorkspaceOperation
   ) => {
     if (!requestPaidOperation() || !projectId) return;
@@ -471,10 +456,7 @@ function WorkspaceContent() {
   };
 
   const handleGenerateChapter = (chapterKey: string) => {
-    void requestOperationQuote(
-      { operation: "generate-section", chapterKey },
-      { type: "generation", chapterKey }
-    );
+    void executeGenerateChapter(chapterKey);
   };
 
   // --- DOWNLOAD LOGIC ---
@@ -658,12 +640,8 @@ function WorkspaceContent() {
     const expectedCredits = operationQuote?.requiredCredits;
     setOperationQuote(null);
     setPendingOperation(null);
-    if (operation && expectedCredits !== undefined) {
-      if (operation.type === "generation") {
-        void executeGenerateChapter(operation.chapterKey, expectedCredits);
-      } else {
-        void executeCorrection(expectedCredits);
-      }
+    if (operation?.type === "correction" && expectedCredits !== undefined) {
+      void executeCorrection(expectedCredits);
     }
   };
 
@@ -1068,6 +1046,10 @@ function WorkspaceContent() {
         </p>
       )}
 
+      <p className="mb-4 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-900">
+        Drafting is billed by actual Gemini token usage, not by a required word-count target. A maximum credit amount is reserved before drafting, and unused credits are returned.
+      </p>
+
       <div className="space-y-4">
         {workspaceStructure.map((chapter, index) => {
           const isGenerated = generatedChapters.includes(chapter.key);
@@ -1090,10 +1072,11 @@ function WorkspaceContent() {
           }
 
           const isCurrentlyGenerating = generatingKey === chapter.key;
-          const targetWordCount = getTargetWordCount(chapter);
-          const generationCost = targetWordCount === null
-            ? null
-            : getSectionGenerationCost(targetWordCount);
+          const sectionWordCount = (project.content[chapter.key] || "")
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean)
+            .length;
           
           return (
             <div key={chapter.key} className={`border rounded-2xl overflow-hidden transition-all duration-300 flex flex-col ${bgClass}`}>
@@ -1118,7 +1101,9 @@ function WorkspaceContent() {
                       </svg>
                     )}
                   </div>
-                  <p className="text-xs text-gray-500">Academic drafting phase</p>
+                  <p className="text-xs text-gray-500">
+                    {isGenerated ? `${sectionWordCount.toLocaleString()} words saved` : "Ready to draft"}
+                  </p>
                 </div>
 
                 <div className="shrink-0 flex items-center justify-start sm:justify-end mt-2 sm:mt-0">
@@ -1140,18 +1125,14 @@ function WorkspaceContent() {
                   ) : (
                     <button 
                       onClick={() => handleGenerateChapter(chapter.key)}
-                      disabled={isLocked || generatingKey !== null || loadingQuote || generationCost === null}
+                      disabled={isLocked || generatingKey !== null || loadingQuote}
                       className={`px-6 py-2.5 rounded-xl text-xs font-bold uppercase tracking-widest transition-colors border ${
                         isLocked 
                           ? 'bg-transparent text-gray-400 border-gray-300' 
                           : 'bg-[#d97706] text-white hover:bg-[#b45309] border-[#d97706] shadow-sm'
                       }`}
                     >
-                      {isCurrentlyGenerating
-                        ? "Drafting..."
-                        : generationCost === null
-                          ? "No valid target word count"
-                          : "Generate · usage-based credits"}
+                      {isCurrentlyGenerating ? "Drafting..." : "Generate · token-based credits"}
                     </button>
                   )}
                 </div>

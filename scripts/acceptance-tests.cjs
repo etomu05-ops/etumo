@@ -63,6 +63,15 @@ test("Gemini token usage is converted to credits with model-specific pricing and
   assert.equal(flash.creditsCharged, 2);
   assert.equal(pro.estimatedCostUsd, 0.01625);
   assert.equal(pro.creditsCharged, 8);
+  assert.equal(usage.getGeminiCreditsForTokenCounts("gemini-2.5-pro", 10_000, 8_192, 2_048), 56);
+  assert.throws(
+    () => usage.getGeminiCreditsForTokenCounts("gemini-unknown", 1, 1, 0),
+    /Cannot estimate Gemini token budget/
+  );
+  assert.throws(
+    () => usage.getGeminiCreditsForTokenCounts("gemini-2.5-flash", -1, 1, 0),
+    /token counts must be non-negative whole numbers/
+  );
   assert.throws(
     () => usage.getGeminiUsageLog("gemini-unknown", { promptTokenCount: 1, candidatesTokenCount: 1 }),
     /model pricing or provider token metadata is unavailable/

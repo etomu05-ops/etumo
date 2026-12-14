@@ -1,12 +1,16 @@
 import { GoogleGenerativeAI, GoogleGenerativeAIAbortError } from "@google/generative-ai";
 import { FieldValue } from "firebase-admin/firestore";
 import { NextResponse } from "next/server";
-import { GEMINI_REQUEST_TIMEOUT_MS, getGeminiGenerationConfig } from "@/lib/ai-config";
+import {
+  GEMINI_REQUEST_TIMEOUT_MS,
+  getGeminiGenerationConfig,
+  getGeminiThinkingBudget,
+} from "@/lib/ai-config";
 import { getAdminDb } from "@/lib/firebase-admin";
 import { getAuthenticatedUserId } from "@/lib/server-auth";
-import { getGeminiUsageLog } from "@/lib/ai-usage";
+import { getGeminiCreditsForTokenCounts, getGeminiUsageLog } from "@/lib/ai-usage";
 import { getFormattingPrompt } from "@/lib/guidelines-profile";
-import { CREDIT_PACKAGES, getSectionGenerationCost } from "@/lib/pricing";
+import { CREDIT_PACKAGES } from "@/lib/pricing";
 import {
   CreditLedgerError,
   getCreditBalance,
@@ -26,16 +30,14 @@ export async function POST(req: Request) {
     if (!body || typeof body !== "object") {
       return NextResponse.json({ error: "A valid project ID and section key are required." }, { status: 400 });
     }
-    const { projectId, chapterKey, expectedCredits } = body;
+    const { projectId, chapterKey } = body;
 
     if (
       typeof projectId !== "string" ||
       !projectId.trim() ||
       projectId.includes("/") ||
       typeof chapterKey !== "string" ||
-      !/^[A-Za-z0-9_-]+$/.test(chapterKey) ||
-      !Number.isSafeInteger(expectedCredits) ||
-      expectedCredits <= 0
+      !/^[A-Za-z0-9_-]+$/.test(chapterKey)
     ) {
       return NextResponse.json({ error: "A valid project ID and section key are required." }, { status: 400 });
     }
@@ -116,15 +118,17 @@ export async function POST(req: Request) {
       Number.isSafeInteger(parsedTargetWordCount) && parsedTargetWordCount > 0
         ? parsedTargetWordCount
         : null;
-    if (targetWordCount === null || targetWordCount > 4_000) {
+    if (targetWordCount !== null && targetWordCount > 4_000) {
       return NextResponse.json(
-        { error: "This section has no valid word-count target in the uploaded guidelines." },
+        { error: "Section generation is limited to 4,000 target words." },
         { status: 400 }
       );
     }
     const sectionRequirements = [
       `Exact section title: ${chapterLabel}`,
-      `Target word count: ${targetWordCount}`,
+      ...(targetWordCount === null
+        ? ["No institutional word-count target is specified; use appropriate academic depth."]
+        : [`Target word count: ${targetWordCount}`]),
       ...(section.requiredSubheadings?.length
         ? [`Required subheadings, in order: ${section.requiredSubheadings.join("; ")}`]
         : []),
@@ -135,35 +139,6 @@ export async function POST(req: Request) {
         ? [`Institutional compliance requirements: ${guidelinesProfile.complianceRules.join("; ")}`]
         : []),
     ].join("\n");
-    const requiredCredits = getSectionGenerationCost(targetWordCount);
-    if (expectedCredits !== requiredCredits) {
-      return NextResponse.json(
-        { code: "QUOTE_STALE", error: "The section cost changed. Request a new quote before continuing." },
-        { status: 409 }
-      );
-    }
-
-    const reservation = await reserveCredits({
-      userId,
-      amount: requiredCredits,
-      operation: `generate-section:${chapterKey}`,
-      idempotencyKey,
-    });
-    reservationId = reservation.reservationId;
-    if (!reservation.isNew) {
-      if (reservation.status === "settled" && reservation.result) {
-        settled = true;
-        return NextResponse.json({
-          ...(reservation.result as { chapterContent: string }),
-          creditBalance: (await getCreditBalance(userId)).creditBalance,
-        });
-      }
-      return NextResponse.json(
-        { error: "This operation is already in progress. Retry with the same idempotency key." },
-        { status: 409 }
-      );
-    }
-
     // 3. Build the DYNAMIC Context Memory Layer
     let memoryContext = `
       University Faculty: ${faculty || "General"}
@@ -212,12 +187,59 @@ export async function POST(req: Request) {
 
     // 5. Generate the Chapter
     const modelName = "gemini-2.5-pro";
+    const maxOutputTokens = targetWordCount === null
+      ? 4_096
+      : Math.min(8_192, Math.ceil(targetWordCount * 1.6) + 500);
     const model = genAI.getGenerativeModel({
       model: modelName,
       generationConfig: getGeminiGenerationConfig(modelName, {
-        maxOutputTokens: Math.min(8_192, Math.ceil(targetWordCount * 1.6) + 500),
+        maxOutputTokens,
       }),
     });
+    let promptTokens: number;
+    try {
+      const tokenCount = await model.countTokens(prompt, { timeout: GEMINI_REQUEST_TIMEOUT_MS });
+      if (!Number.isSafeInteger(tokenCount.totalTokens) || tokenCount.totalTokens < 1) {
+        throw new Error("Gemini returned an invalid prompt token count.");
+      }
+      promptTokens = tokenCount.totalTokens;
+    } catch (error) {
+      console.error("Chapter token preflight failed:", error);
+      return NextResponse.json(
+        {
+          code: "TOKEN_PREFLIGHT_FAILED",
+          error: "We couldn't calculate the draft's token budget. No credits were charged; please try again.",
+        },
+        { status: 503 }
+      );
+    }
+    const requiredCredits = getGeminiCreditsForTokenCounts(
+      modelName,
+      promptTokens,
+      maxOutputTokens,
+      getGeminiThinkingBudget(modelName),
+    );
+    const reservation = await reserveCredits({
+      userId,
+      amount: requiredCredits,
+      operation: `generate-section:${chapterKey}`,
+      idempotencyKey,
+    });
+    reservationId = reservation.reservationId;
+    if (!reservation.isNew) {
+      if (reservation.status === "settled" && reservation.result) {
+        settled = true;
+        return NextResponse.json({
+          ...(reservation.result as { chapterContent: string }),
+          creditBalance: (await getCreditBalance(userId)).creditBalance,
+        });
+      }
+      return NextResponse.json(
+        { error: "This operation is already in progress. Retry with the same idempotency key." },
+        { status: 409 }
+      );
+    }
+
     const result = await model.generateContent(prompt, { timeout: GEMINI_REQUEST_TIMEOUT_MS });
     let generatedText = result.response.text().trim();
 

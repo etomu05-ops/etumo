@@ -27,7 +27,6 @@ export default function OperationConfirmModal({
   if (!quote) return null;
   const insufficient = quote.currentBalance < quote.requiredCredits;
   const tokenBilled = [
-    "generate-section",
     "supervisor-revision",
     "guideline-parse",
     "highlight-edit",

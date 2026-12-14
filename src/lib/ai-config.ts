@@ -7,6 +7,12 @@ const GEMINI_THINKING_BUDGETS: Record<string, number> = {
   "gemini-2.5-pro": 2_048,
 };
 
+export function getGeminiThinkingBudget(model: string): number {
+  return model.startsWith("gemini-2.5-")
+    ? GEMINI_THINKING_BUDGETS[model] ?? 1_024
+    : 0;
+}
+
 export function getGeminiGenerationConfig(
   model: string,
   generationConfig: Omit<GenerationConfig, "thinkingConfig">,
@@ -15,7 +21,7 @@ export function getGeminiGenerationConfig(
     return {
       ...generationConfig,
       thinkingConfig: {
-        thinkingBudget: GEMINI_THINKING_BUDGETS[model] ?? 1_024,
+        thinkingBudget: getGeminiThinkingBudget(model),
       },
     };
   }

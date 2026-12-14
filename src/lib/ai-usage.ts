@@ -73,6 +73,23 @@ function estimateCostUsd(
   return Number(((promptTokens * inputRate + billableOutputTokens * outputRate) / 1_000_000).toFixed(8));
 }
 
+export function getGeminiCreditsForTokenCounts(
+  model: string,
+  promptTokens: number,
+  outputTokens: number,
+  thinkingTokens: number,
+): number {
+  const counts = [promptTokens, outputTokens, thinkingTokens];
+  if (!counts.every((count) => Number.isSafeInteger(count) && count >= 0)) {
+    throw new RangeError("Gemini token counts must be non-negative whole numbers.");
+  }
+  const estimatedCostUsd = estimateCostUsd(model, promptTokens, outputTokens, thinkingTokens);
+  if (estimatedCostUsd === null) {
+    throw new Error(`Cannot estimate Gemini token budget for model "${model}".`);
+  }
+  return getCreditsForGeminiCost(estimatedCostUsd);
+}
+
 export function getGeminiUsageLog(model: string, usageMetadata: unknown): AiUsageLogData {
   const usage =
     typeof usageMetadata === "object" && usageMetadata !== null

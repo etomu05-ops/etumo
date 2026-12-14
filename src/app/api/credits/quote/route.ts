@@ -5,12 +5,11 @@ import { getCreditBalance } from "@/lib/credits";
 import {
   getCustomHighlightPromptCost,
   getQuickHighlightEditCost,
-  getSectionGenerationCost,
   getSimilarityAndAiPolishCost,
   OPERATION_TARIFFS,
 } from "@/lib/pricing";
 
-type QuoteOperation = "generate-section" | "supervisor-revision" | "guideline-parse" | "highlight-edit";
+type QuoteOperation = "supervisor-revision" | "guideline-parse" | "highlight-edit";
 type HighlightAction = "quick-edit" | "similarity-polish" | "custom-prompt";
 
 function isValidId(value: unknown): value is string {
@@ -31,7 +30,7 @@ export async function POST(req: Request) {
     const highlightWordCount = body?.wordCount;
     const highlightPrompt = body?.prompt;
     if (
-      !["generate-section", "supervisor-revision", "guideline-parse", "highlight-edit"].includes(operation) ||
+      !["supervisor-revision", "guideline-parse", "highlight-edit"].includes(operation) ||
       !isValidId(projectId) ||
       (operation !== "guideline-parse" &&
         (typeof chapterKey !== "string" || !/^[A-Za-z0-9_-]+$/.test(chapterKey)))
@@ -71,34 +70,7 @@ export async function POST(req: Request) {
 
     let action: string;
     let requiredCredits: number;
-    if (operation === "generate-section") {
-      const section = structure.find((item: { key?: unknown }) => item.key === chapterKey);
-      if (!section) {
-        return NextResponse.json({ error: "The requested section is not in this project." }, { status: 400 });
-      }
-      const rawTarget =
-        section.targetWordCount?.max ??
-        section.targetWordCount?.min ??
-        section.targetWords?.max ??
-        section.targetWords?.min ??
-        section.targetWords;
-      const target = Number(rawTarget);
-      if (rawTarget === undefined || rawTarget === null || !Number.isSafeInteger(target) || target <= 0) {
-        return NextResponse.json(
-          { error: "This section has no valid word-count target in the uploaded guidelines." },
-          { status: 400 }
-        );
-      }
-      const targetWordCount = target;
-      if (targetWordCount > 4_000) {
-        return NextResponse.json(
-          { error: "Section generation is limited to 4,000 target words." },
-          { status: 400 }
-        );
-      }
-      action = `Generate ${section.label || "research section"}`;
-      requiredCredits = getSectionGenerationCost(targetWordCount);
-    } else if (operation === "supervisor-revision") {
+    if (operation === "supervisor-revision") {
       if (typeof project.content?.[chapterKey] !== "string" || !project.content[chapterKey].trim()) {
         return NextResponse.json({ error: "There is no saved section to revise." }, { status: 400 });
       }
