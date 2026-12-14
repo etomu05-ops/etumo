@@ -294,13 +294,13 @@ export default function DocumentAnalysisPanel({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h2 className="text-lg font-black text-gray-900">Research document analysis</h2>
-          <p className="mt-1 text-sm text-gray-600">Upload PDF or UTF-8 TXT sources, then review structured AI analysis before using it.</p>
+          <p className="mt-1 text-sm text-gray-600">Upload PDF, Word (.docx), or UTF-8 TXT sources, then review structured AI analysis before using it.</p>
         </div>
         <label className="inline-flex cursor-pointer items-center justify-center rounded-lg bg-black px-4 py-2 text-sm font-bold text-white hover:bg-gray-800">
-          {uploading ? "Uploading..." : "Upload PDF or TXT"}
+          {uploading ? "Uploading..." : "Upload a document"}
           <input
             type="file"
-            accept=".pdf,.txt,application/pdf,text/plain"
+            accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
             className="sr-only"
             disabled={uploading}
             onChange={(event) => {

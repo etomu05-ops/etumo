@@ -14,6 +14,11 @@ import {
 } from "@/lib/credits";
 import { CREDIT_PACKAGES, OPERATION_TARIFFS } from "@/lib/pricing";
 import type { GuidelinesProfile, GuidelineSection } from "@/types";
+import {
+  DocxTextExtractionError,
+  extractDocxText,
+  isDocxUpload,
+} from "@/lib/docx-text";
 
 // Upgraded to the maximum quality Pro model
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
@@ -183,8 +188,10 @@ export async function POST(req: Request) {
     if (fileValue.size > 20 * 1024 * 1024) {
       return NextResponse.json({ error: "The guideline file must be 20 MB or smaller." }, { status: 413 });
     }
-    if (!["application/pdf", "text/plain", "image/png", "image/jpeg", "image/webp"].includes(fileValue.type)) {
-      return NextResponse.json({ error: "Upload a PDF, TXT, PNG, JPEG, or WebP guideline file." }, { status: 415 });
+    const isDocx = isDocxUpload(fileValue);
+    if (!["application/pdf", "text/plain", "image/png", "image/jpeg", "image/webp"].includes(fileValue.type) &&
+      !isDocx) {
+      return NextResponse.json({ error: "Upload a PDF, DOCX, TXT, PNG, JPEG, or WebP guideline file." }, { status: 415 });
     }
 
     const file = fileValue;
@@ -263,7 +270,9 @@ export async function POST(req: Request) {
 
     let documentText: string | undefined;
     let inlineData: { data: string; mimeType: string } | undefined;
-    if (file.type === "text/plain") {
+    if (isDocx) {
+      documentText = await extractDocxText(Buffer.from(await file.arrayBuffer()));
+    } else if (file.type === "text/plain") {
       documentText = await file.text();
       if (!documentText.trim()) {
         throw new Error("The uploaded text file is empty.");
@@ -315,6 +324,9 @@ export async function POST(req: Request) {
         console.error("Failed to release guideline-parse credits:", releaseError);
       }
     }
+    if (error instanceof DocxTextExtractionError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     if (error instanceof CreditLedgerError) {
       const status = error.code === "INSUFFICIENT_CREDITS" ? 402
         : error.code === "TERMS_REQUIRED" ? 403
@@ -350,6 +362,6 @@ export async function POST(req: Request) {
     }
 
     // Default fallback for generic parsing errors
-    return NextResponse.json({ error: "Failed to parse guidelines document. Ensure it is a clear PDF." }, { status: 500 });
+    return NextResponse.json({ error: "Failed to parse the guideline document." }, { status: 500 });
   }
 }

@@ -1,3 +1,5 @@
+import { DOCX_MIME_TYPE, DocxTextExtractionError, extractDocxText } from "@/lib/docx-text";
+
 const pdfParse = require("pdf-parse") as (
   buffer: Buffer
 ) => Promise<{ numpages: number; text: string }>;
@@ -44,8 +46,18 @@ export async function parseResearchDocument(
       throw new ResearchDocumentValidationError("Text files contain unsupported control characters.");
     }
     pageCount = Math.max(1, Math.ceil(text.length / 3_000));
+  } else if (mimeType === DOCX_MIME_TYPE) {
+    try {
+      text = await extractDocxText(buffer);
+    } catch (error) {
+      if (error instanceof DocxTextExtractionError) {
+        throw new ResearchDocumentValidationError(error.message);
+      }
+      throw error;
+    }
+    pageCount = Math.max(1, Math.ceil(text.length / 3_000));
   } else {
-    throw new ResearchDocumentValidationError("Only PDF and UTF-8 plain text documents are supported.");
+    throw new ResearchDocumentValidationError("Only PDF, DOCX, and UTF-8 plain text documents are supported.");
   }
 
   text = text.replace(/\u0000/g, "").trim();

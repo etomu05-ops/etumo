@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAdminDb, getAdminStorageBucket } from "@/lib/firebase-admin";
+import { DOCX_MIME_TYPE } from "@/lib/docx-text";
 import { getAuthenticatedUserId } from "@/lib/server-auth";
 
 export const runtime = "nodejs";
@@ -36,7 +37,7 @@ export async function GET(req: Request) {
       document?.userId !== userId ||
       document.projectId !== projectId ||
       document.storagePath !== expectedPath ||
-      !["application/pdf", "text/plain"].includes(document.mimeType) ||
+      !["application/pdf", "text/plain", DOCX_MIME_TYPE].includes(document.mimeType) ||
       typeof document.name !== "string"
     ) {
       return NextResponse.json({ error: "Research document not found." }, { status: 404 });

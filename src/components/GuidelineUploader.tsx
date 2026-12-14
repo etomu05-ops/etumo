@@ -279,7 +279,7 @@ export default function GuidelineUploader({
         }`}>
           <input 
             type="file" 
-            accept=".pdf, .txt, image/png, image/jpeg, image/webp"
+            accept=".pdf, .docx, .txt, image/png, image/jpeg, image/webp"
             onChange={(e) => {
               const selectedFile = e.target.files?.[0] || null;
               if (selectedFile && selectedFile.size > 20 * 1024 * 1024) {
@@ -290,10 +290,11 @@ export default function GuidelineUploader({
               }
               if (
                 selectedFile &&
-                !["application/pdf", "text/plain", "image/png", "image/jpeg", "image/webp"].includes(selectedFile.type)
+                !["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain", "image/png", "image/jpeg", "image/webp"].includes(selectedFile.type) &&
+                !selectedFile.name.toLowerCase().endsWith(".docx")
               ) {
                 setFile(null);
-                setErrorMsg("Upload a PDF, TXT, PNG, JPEG, or WebP guideline file.");
+                setErrorMsg("Upload a PDF, DOCX, TXT, PNG, JPEG, or WebP guideline file.");
                 e.target.value = "";
                 return;
               }
@@ -309,7 +310,7 @@ export default function GuidelineUploader({
             <span className={`font-bold ${file ? "text-black" : "text-gray-600"}`}>
               {file ? file.name : "Drag & Drop Document Here"}
             </span>
-            {!file && <span className="text-xs text-gray-400 font-medium">Supports PDF, TXT, and Images</span>}
+            {!file && <span className="text-xs text-gray-400 font-medium">Supports PDF, DOCX, TXT, and Images</span>}
           </div>
         </div>
 

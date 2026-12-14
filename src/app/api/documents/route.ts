@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { FieldValue, type DocumentData } from "firebase-admin/firestore";
 import { NextResponse } from "next/server";
 import { getAdminDb, getAdminStorageBucket } from "@/lib/firebase-admin";
+import { DOCX_MIME_TYPE } from "@/lib/docx-text";
 import {
   MAX_RESEARCH_DOCUMENT_BYTES,
   parseResearchDocument,
@@ -86,9 +87,10 @@ export async function POST(req: Request) {
     const extension = name.toLowerCase().split(".").pop();
     const mimeType = extension === "pdf" ? "application/pdf"
       : extension === "txt" ? "text/plain"
+        : extension === "docx" ? DOCX_MIME_TYPE
         : "";
     if (!mimeType) {
-      return NextResponse.json({ error: "Only PDF and UTF-8 plain text documents are supported." }, { status: 415 });
+      return NextResponse.json({ error: "Only PDF, DOCX, and UTF-8 plain text documents are supported." }, { status: 415 });
     }
     const buffer = Buffer.from(await file.arrayBuffer());
     const parsed = await parseResearchDocument(buffer, mimeType);

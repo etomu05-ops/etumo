@@ -211,7 +211,7 @@ export default function DataCollectorPage() {
             <div className={`border-2 border-dashed ${selectedFile ? 'border-orange-500 bg-orange-50' : 'border-gray-300 bg-gray-50'} p-10 text-center transition-all duration-300 relative group rounded-xl`}>
               <input 
                 type="file" 
-                accept=".pdf"
+                accept=".pdf,.docx,.txt,.png,.jpg,.jpeg,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,image/png,image/jpeg"
                 onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
                 disabled={step === "analyzing"}
                 className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed" 
@@ -229,8 +229,8 @@ export default function DataCollectorPage() {
               ) : (
                 <div className="flex flex-col items-center gap-2 text-gray-500 group-hover:text-black transition-colors">
                   <svg className="w-8 h-8 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" /></svg>
-                  <span className="font-bold text-sm uppercase tracking-widest">Select Instrument (.pdf)</span>
-                  <span className="text-xs">Click or drag and drop (Save Word Docs as PDF first)</span>
+                  <span className="font-bold text-sm uppercase tracking-widest">Select an instrument</span>
+                  <span className="text-xs">PDF, DOCX, TXT, PNG, or JPEG</span>
                 </div>
               )}
             </div>

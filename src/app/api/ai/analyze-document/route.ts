@@ -16,6 +16,7 @@ import {
   settleCredits,
 } from "@/lib/credits";
 import { getAuthenticatedUserId } from "@/lib/server-auth";
+import { DOCX_MIME_TYPE } from "@/lib/docx-text";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -52,7 +53,7 @@ function isValidDocumentRecord(
     typeof value.name === "string" &&
     value.name.length > 0 &&
     value.name.length <= 160 &&
-    (value.mimeType === "application/pdf" || value.mimeType === "text/plain") &&
+    (value.mimeType === "application/pdf" || value.mimeType === "text/plain" || value.mimeType === DOCX_MIME_TYPE) &&
     Number.isSafeInteger(value.wordCount) &&
     Number(value.wordCount) >= 1 &&
     Number(value.wordCount) <= MAX_RESEARCH_DOCUMENT_WORDS &&

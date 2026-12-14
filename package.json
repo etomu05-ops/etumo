@@ -30,6 +30,7 @@
     "docx": "^8.5.0",
     "firebase": "^13.5.0",
     "firebase-admin": "^14.6.0",
+    "mammoth": "^1.13.1",
     "next": "16.5.1",
     "pdf-parse": "^1.1.1",
     "react": "^19.3.1",

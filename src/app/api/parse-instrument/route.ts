@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
 import { getAdminDb } from "@/lib/firebase-admin";
 import { getAuthenticatedUserId } from "@/lib/server-auth";
+import { DOCX_MIME_TYPE, DocxTextExtractionError, extractDocxText, isDocxUpload } from "@/lib/docx-text";
 
 // Initialize AI without binding a specific model globally
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
@@ -71,18 +72,20 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Research instruments must be between 1 byte and 10 MB." }, { status: 413 });
     }
 
-    const mimeType = file.type;
+    const isDocx = isDocxUpload(file);
+    const mimeType = isDocx ? DOCX_MIME_TYPE : file.type;
     const supportedTypes = ["application/pdf", "text/plain", "image/png", "image/jpeg", "image/jpg"];
 
-    if (!supportedTypes.includes(mimeType)) {
+    if (!supportedTypes.includes(mimeType) && !isDocx) {
       return NextResponse.json(
-        { error: "Word documents (.docx) are not supported. Please 'Save As PDF' and upload the PDF version." },
-        { status: 400 }
+        { error: "Upload a PDF, DOCX, TXT, PNG, or JPEG research instrument." },
+        { status: 415 }
       );
     }
 
     const arrayBuffer = await file.arrayBuffer();
-    const base64Data = Buffer.from(arrayBuffer).toString("base64");
+    const buffer = Buffer.from(arrayBuffer);
+    const base64Data = buffer.toString("base64");
 
     // 🚨 UPDATED PROMPT: Now extracts the full text for the frontend preview
     const prompt = `
@@ -103,10 +106,9 @@ export async function POST(req: Request) {
       }
     `;
 
-    const promptParts = [
-      { inlineData: { data: base64Data, mimeType } },
-      prompt,
-    ];
+    const promptParts = isDocx
+      ? [prompt, `Extracted text from the uploaded Word instrument:\n${await extractDocxText(buffer)}`]
+      : [{ inlineData: { data: base64Data, mimeType } }, prompt];
 
     // Process via our universal resiliency cascade
     const result = await parseInstrumentWithResiliency(promptParts);
@@ -167,6 +169,9 @@ export async function POST(req: Request) {
   } catch (error: any) {
     console.error("Error parsing instrument:", error);
 
+    if (error instanceof DocxTextExtractionError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     // CATCH THE CUSTOM CASCADE FAILURE
     if (error.message === "ALL_MODELS_EXHAUSTED") {
       return NextResponse.json(

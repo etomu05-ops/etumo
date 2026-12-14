@@ -54,6 +54,35 @@ test("API responses turn empty error bodies into actionable messages", async () 
   );
 });
 
+test("research document uploads extract valid DOCX text and reject invalid files", async () => {
+  const docxModule = require("docx");
+  const docxText = loadTypeScriptModule("src/lib/docx-text.ts");
+  const documents = loadTypeScriptModule("src/lib/research-documents.ts", {
+    "@/lib/docx-text": docxText,
+  });
+  const wordFile = await docxModule.Packer.toBuffer(new docxModule.Document({
+    sections: [{
+      children: [
+        new docxModule.Paragraph({ text: "Digital public procurement" }),
+        new docxModule.Paragraph({ text: "Research findings and methods" }),
+      ],
+    }],
+  }));
+  const parsed = await documents.parseResearchDocument(
+    Buffer.from(wordFile),
+    docxText.DOCX_MIME_TYPE
+  );
+
+  assert.match(parsed.text, /Digital public procurement/);
+  assert.match(parsed.text, /Research findings and methods/);
+  assert.equal(parsed.wordCount, 7);
+  assert.equal(parsed.pageCount, 1);
+  await assert.rejects(
+    documents.parseResearchDocument(Buffer.from("not a docx"), docxText.DOCX_MIME_TYPE),
+    /valid \.docx file/
+  );
+});
+
 test("MarzSMS accepts the documented single-recipient response", async () => {
   const previousKey = process.env.MARZSMS_API_KEY;
   const previousSecret = process.env.MARZSMS_API_SECRET;
