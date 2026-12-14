@@ -10,6 +10,146 @@ function isAlignment(value: unknown): value is NonNullable<GuidelinesFormattingR
   return value === "left" || value === "center" || value === "right" || value === "justify";
 }
 
+function displayRuleValue(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) return value.map(displayRuleValue).filter(Boolean).join(", ");
+  if (isRecord(value)) return Object.entries(value)
+    .map(([key, child]) => `${key}: ${displayRuleValue(child)}`)
+    .join(", ");
+  return "";
+}
+
+function parseRuleNumber(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value !== "string") return undefined;
+  const match = value.trim().match(/^(\d+(?:\.\d+)?)\s*(?:pt|points?|in|inch|inches|lines?)?$/i);
+  return match ? Number(match[1]) : undefined;
+}
+
+export function normalizeGuidelinesFormattingRules(value: unknown): GuidelinesFormattingRules {
+  if (typeof value === "string") {
+    const rule = value.trim().slice(0, 500);
+    return rule ? { additionalRules: [rule] } : {};
+  }
+  if (!isRecord(value)) return {};
+
+  const normalized: GuidelinesFormattingRules = {};
+  const additionalRules: string[] = [];
+  const addRule = (label: string, rawValue: unknown) => {
+    const rule = `${label}: ${displayRuleValue(rawValue)}`.trim().slice(0, 500);
+    if (rule !== `${label}:` && additionalRules.length < 50) additionalRules.push(rule);
+  };
+  const findValue = (keys: string[]) => {
+    const key = keys.find((candidate) => value[candidate] !== undefined);
+    return key ? { key, value: value[key] } : undefined;
+  };
+
+  const family = findValue(["fontFamily", "fontName", "font"]);
+  if (family) {
+    if (typeof family.value === "string" && family.value.length <= 80 &&
+      /^[A-Za-z0-9 ,'-]+$/.test(family.value)) {
+      normalized.fontFamily = family.value.trim();
+    } else {
+      addRule("Font", family.value);
+    }
+  }
+
+  const numberFields = [
+    { keys: ["fontSizePt", "fontSize"], field: "fontSizePt" as const, label: "Font size", min: 6, max: 36 },
+    { keys: ["lineSpacing", "spacing"], field: "lineSpacing" as const, label: "Line spacing", min: 0.8, max: 3 },
+    {
+      keys: ["firstLineIndentInches", "firstLineIndent"],
+      field: "firstLineIndentInches" as const,
+      label: "First-line indent",
+      min: 0,
+      max: 2,
+    },
+  ];
+  for (const definition of numberFields) {
+    const entry = findValue(definition.keys);
+    if (!entry) continue;
+    const parsed = definition.field === "lineSpacing" && typeof entry.value === "string"
+      ? ({
+          single: 1,
+          "single-spaced": 1,
+          "1.5 lines": 1.5,
+          "1.5-spaced": 1.5,
+          double: 2,
+          "double-spaced": 2,
+        }[entry.value.trim().toLowerCase()] ??
+        parseRuleNumber(entry.value))
+      : parseRuleNumber(entry.value);
+    if (parsed !== undefined && parsed >= definition.min && parsed <= definition.max) {
+      normalized[definition.field] = parsed;
+    } else {
+      addRule(definition.label, entry.value);
+    }
+  }
+
+  const alignment = findValue(["alignment", "textAlignment"]);
+  if (alignment) {
+    const value = typeof alignment.value === "string" ? alignment.value.trim().toLowerCase() : "";
+    const normalizedAlignment = value === "justified" ? "justify" : value === "centre" ? "center" : value;
+    if (isAlignment(normalizedAlignment)) normalized.alignment = normalizedAlignment;
+    else addRule("Alignment", alignment.value);
+  }
+
+  const margins = findValue(["marginsInches", "margins"]);
+  if (margins) {
+    const normalizedMargins: NonNullable<GuidelinesFormattingRules["marginsInches"]> = {};
+    if (isRecord(margins.value)) {
+      for (const side of ["top", "right", "bottom", "left"] as const) {
+        const amount = margins.value[side];
+        const parsed = parseRuleNumber(amount);
+        if (parsed !== undefined && parsed >= 0.25 && parsed <= 3) normalizedMargins[side] = parsed;
+        else if (amount !== undefined) addRule(`${side} margin`, amount);
+      }
+      for (const [key, amount] of Object.entries(margins.value)) {
+        if (!["top", "right", "bottom", "left"].includes(key)) addRule("Margin", `${key} ${displayRuleValue(amount)}`);
+      }
+    } else if (typeof margins.value === "string") {
+      const allSides = margins.value.trim().match(/^(\d+(?:\.\d+)?)\s*(?:in|inch|inches)?\s*(?:all(?:\s+sides)?(?:\s+around)?|around)$/i);
+      const parsed = allSides ? Number(allSides[1]) : undefined;
+      if (parsed !== undefined && parsed >= 0.25 && parsed <= 3) {
+        normalizedMargins.top = parsed;
+        normalizedMargins.right = parsed;
+        normalizedMargins.bottom = parsed;
+        normalizedMargins.left = parsed;
+      } else {
+        addRule("Margins", margins.value);
+      }
+    } else {
+      addRule("Margins", margins.value);
+    }
+    if (Object.keys(normalizedMargins).length) normalized.marginsInches = normalizedMargins;
+  }
+
+  const explicitRules = value.additionalRules;
+  if (typeof explicitRules === "string") addRule("Formatting", explicitRules);
+  else if (Array.isArray(explicitRules)) {
+    for (const rule of explicitRules) {
+      if (typeof rule === "string" && rule.trim()) {
+        if (additionalRules.length < 50) additionalRules.push(rule.trim().slice(0, 500));
+      } else {
+        addRule("Formatting", rule);
+      }
+    }
+  }
+
+  const knownKeys = new Set([
+    "fontFamily", "fontName", "font", "fontSizePt", "fontSize", "lineSpacing", "spacing",
+    "firstLineIndentInches", "firstLineIndent", "alignment", "textAlignment", "marginsInches",
+    "margins", "additionalRules",
+  ]);
+  for (const [key, rule] of Object.entries(value)) {
+    if (!knownKeys.has(key)) addRule(key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase(), rule);
+  }
+
+  if (additionalRules.length) normalized.additionalRules = additionalRules.slice(0, 50);
+  return getSafeFormattingRules(normalized) || {};
+}
+
 export function getSafeFormattingRules(value: unknown): GuidelinesFormattingRules | null {
   if (!isRecord(value)) return null;
   const { fontFamily, fontSizePt, lineSpacing, alignment, firstLineIndentInches, marginsInches, additionalRules } = value;

@@ -4,7 +4,7 @@ import { GEMINI_REQUEST_TIMEOUT_MS, getGeminiGenerationConfig } from "@/lib/ai-c
 import { getAdminDb } from "@/lib/firebase-admin";
 import { getAuthenticatedUserId } from "@/lib/server-auth";
 import { getGeminiUsageLog } from "@/lib/ai-usage";
-import { getFormattingSummary, getSafeFormattingRules } from "@/lib/guidelines-profile";
+import { getFormattingSummary, normalizeGuidelinesFormattingRules } from "@/lib/guidelines-profile";
 import {
   CreditLedgerError,
   getCreditBalance,
@@ -61,8 +61,7 @@ function isStringList(value: unknown): value is string[] {
 }
 
 function parseFormattingRules(value: unknown) {
-  const profile = getSafeFormattingRules(value);
-  if (!profile) throw new Error("The handbook contains invalid formatting requirements.");
+  const profile = normalizeGuidelinesFormattingRules(value);
   return { profile, summary: getFormattingSummary(profile) };
 }
 
@@ -245,7 +244,15 @@ export async function POST(req: Request) {
       You MUST respond with a valid JSON object using this exact schema:
       {
         "isCustomized": true,
-        "formattingRules": {},
+        "formattingRules": {
+          "fontFamily": "Times New Roman",
+          "fontSizePt": 12,
+          "lineSpacing": 1.5,
+          "alignment": "justify",
+          "firstLineIndentInches": 0.5,
+          "marginsInches": { "top": 1, "right": 1, "bottom": 1, "left": 1 },
+          "additionalRules": ["A formatting requirement not represented by these fields"]
+        },
         "citationStyle": "Required style, if specified",
         "complianceRules": ["Institutional compliance requirement"],
         "structure": [
@@ -265,7 +272,7 @@ export async function POST(req: Request) {
       2. Preserve section titles and order exactly as stated by the institution.
       3. Do not invent sections, word counts, rubric items, or formatting requirements that are not in the file.
       4. Return ONLY the JSON object. Do not include markdown formatting blocks like \`\`\`json.
-      5. Include only formatting fields explicitly stated in the handbook; leave formattingRules empty when no formatting requirements are stated.
+      5. Include only formatting fields explicitly stated in the handbook; use numbers for sizes, spacing, indentation, and margins. Use only "left", "center", "right", or "justify" for alignment. Leave formattingRules as {} when no formatting requirements are stated. Put other formatting requirements in additionalRules as short strings.
     `;
 
     let documentText: string | undefined;

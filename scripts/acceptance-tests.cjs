@@ -83,6 +83,36 @@ test("research document uploads extract valid DOCX text and reject invalid files
   );
 });
 
+test("guideline formatting normalization accepts common AI value variations", () => {
+  const { normalizeGuidelinesFormattingRules } = loadTypeScriptModule("src/lib/guidelines-profile.ts");
+
+  assert.deepEqual(normalizeGuidelinesFormattingRules({
+    fontSizePt: "12 pt",
+    lineSpacing: "double",
+    alignment: "Justified",
+    marginsInches: { top: "1 inch", right: 1, bottom: 1, left: 1 },
+    customNote: "Use numbered headings",
+  }), {
+    fontSizePt: 12,
+    lineSpacing: 2,
+    alignment: "justify",
+    marginsInches: { top: 1, right: 1, bottom: 1, left: 1 },
+    additionalRules: ["custom note: Use numbered headings"],
+  });
+  assert.deepEqual(
+    normalizeGuidelinesFormattingRules("Use 12-point font and double spacing."),
+    { additionalRules: ["Use 12-point font and double spacing."] }
+  );
+  assert.deepEqual(
+    normalizeGuidelinesFormattingRules({ fontSizePt: "large" }),
+    { additionalRules: ["Font size: large"] }
+  );
+  assert.deepEqual(
+    normalizeGuidelinesFormattingRules({ margins: "1 inch all around" }),
+    { marginsInches: { top: 1, right: 1, bottom: 1, left: 1 } }
+  );
+});
+
 test("MarzSMS accepts the documented single-recipient response", async () => {
   const previousKey = process.env.MARZSMS_API_KEY;
   const previousSecret = process.env.MARZSMS_API_SECRET;
