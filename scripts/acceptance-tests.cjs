@@ -54,6 +54,53 @@ test("API responses turn empty error bodies into actionable messages", async () 
   );
 });
 
+test("MarzSMS accepts the documented single-recipient response", async () => {
+  const previousKey = process.env.MARZSMS_API_KEY;
+  const previousSecret = process.env.MARZSMS_API_SECRET;
+  const previousBase = process.env.MARZSMS_API_BASE;
+  const previousFetch = global.fetch;
+  process.env.MARZSMS_API_KEY = "test-key";
+  process.env.MARZSMS_API_SECRET = "test-secret";
+  process.env.MARZSMS_API_BASE = "https://sms.wearemarz.com/api/v1";
+  global.fetch = async (url, options) => {
+    assert.equal(String(url), "https://sms.wearemarz.com/api/v1/sms/send");
+    assert.equal(
+      options.headers.Authorization,
+      `Basic ${Buffer.from("test-key:test-secret").toString("base64")}`
+    );
+    assert.deepEqual(JSON.parse(options.body), {
+      recipient: "+256700000000",
+      message: "Verification code",
+    });
+    return new Response(JSON.stringify({
+      success: true,
+      message: "SMS sent to 1/1 recipient(s)",
+      data: {
+        total_recipients: 1,
+        successful: 1,
+        failed: 0,
+        total_cost: 50,
+        currency: "UGX",
+        remaining_balance: 9950,
+        results: [{ recipient: "+256700000000", status: "sent" }],
+      },
+    }), { status: 200 });
+  };
+
+  try {
+    const { sendMarzSms } = loadTypeScriptModule("src/lib/marz-sms.ts");
+    await sendMarzSms("+256700000000", "Verification code");
+  } finally {
+    global.fetch = previousFetch;
+    if (previousKey === undefined) delete process.env.MARZSMS_API_KEY;
+    else process.env.MARZSMS_API_KEY = previousKey;
+    if (previousSecret === undefined) delete process.env.MARZSMS_API_SECRET;
+    else process.env.MARZSMS_API_SECRET = previousSecret;
+    if (previousBase === undefined) delete process.env.MARZSMS_API_BASE;
+    else process.env.MARZSMS_API_BASE = previousBase;
+  }
+});
+
 test("credit allocation spends earliest-expiring promo, trial, remaining promo, then purchased", () => {
   const credits = loadTypeScriptModule("src/lib/credits.ts", {
     "firebase-admin": {},

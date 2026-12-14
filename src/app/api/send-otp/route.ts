@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { getAdminDb } from "@/lib/firebase-admin";
 import { getAuthenticatedUserId } from "@/lib/server-auth";
 import { getPhoneClaimDocumentId, getRateLimitDocumentId, hashOtp, normalizeUgandanPhoneNumber } from "@/lib/phone-verification";
-import { MarzSmsConfigurationError, sendMarzSms } from "@/lib/marz-sms";
+import { MarzSmsConfigurationError, MarzSmsError, sendMarzSms } from "@/lib/marz-sms";
 
 const RATE_WINDOW_MS = 60 * 60 * 1000;
 
@@ -145,6 +145,27 @@ export async function POST(req: Request) {
       if (error instanceof MarzSmsConfigurationError) {
         console.error("MarzSMS configuration error:", error.message);
         return NextResponse.json({ error: "Phone verification is temporarily unavailable." }, { status: 503 });
+      }
+      if (error instanceof MarzSmsError) {
+        console.error("MarzSMS rejected the OTP request.", {
+          statusCode: error.statusCode,
+          providerCode: error.providerCode,
+          providerMessage: error.providerMessage,
+        });
+        if (error.statusCode === 401 || error.providerCode === "invalid_credentials") {
+          return NextResponse.json({ error: "SMS service credentials were rejected. Please contact support." }, { status: 503 });
+        }
+        if (error.statusCode === 402 || error.providerCode === "insufficient_balance") {
+          return NextResponse.json({ error: "Phone verification SMS is temporarily unavailable. Please contact support." }, { status: 503 });
+        }
+        if (error.statusCode === 403 || error.providerCode === "international_not_allowed") {
+          return NextResponse.json({ error: "The SMS account cannot send to this number. Please contact support." }, { status: 503 });
+        }
+        if (error.statusCode === 422 ||
+          error.providerCode === "invalid_phone_numbers" ||
+          error.providerCode === "invalid_recipients") {
+          return NextResponse.json({ error: "The SMS provider rejected this phone number. Check the number and try again." }, { status: 400 });
+        }
       }
       console.error("MarzSMS transmission failed:", error);
       return NextResponse.json({ error: "The SMS provider could not deliver the code." }, { status: 502 });

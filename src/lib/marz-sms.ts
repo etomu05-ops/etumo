@@ -1,14 +1,34 @@
 interface MarzSmsResponse {
   success?: boolean;
+  message?: string;
+  error?: string;
   data?: {
     successful?: number;
     failed?: number;
-    results?: Array<{ recipient?: string; status?: string }>;
   };
 }
 
-export class MarzSmsError extends Error {}
+export class MarzSmsError extends Error {
+  constructor(
+    message: string,
+    public readonly statusCode: number,
+    public readonly providerCode: string | null = null,
+    public readonly providerMessage: string | null = null,
+  ) {
+    super(message);
+    this.name = "MarzSmsError";
+  }
+}
 export class MarzSmsConfigurationError extends Error {}
+
+function redactProviderMessage(value: unknown, secrets: string[]): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  let message = value.slice(0, 300);
+  for (const secret of secrets) {
+    if (secret) message = message.split(secret).join("[redacted]");
+  }
+  return message;
+}
 
 export async function sendMarzSms(recipient: string, message: string): Promise<void> {
   const apiKey = process.env.MARZSMS_API_KEY;
@@ -44,17 +64,20 @@ export async function sendMarzSms(recipient: string, message: string): Promise<v
   try {
     result = await response.json() as MarzSmsResponse;
   } catch {
-    throw new MarzSmsError("MarzSMS returned an invalid response.");
+    throw new MarzSmsError("MarzSMS returned an invalid response.", response.status);
   }
 
-  const sentRecipient = result.data?.results?.find((item) => item.recipient === recipient);
   if (
     !response.ok ||
     result.success !== true ||
     result.data?.successful !== 1 ||
-    result.data?.failed !== 0 ||
-    sentRecipient?.status !== "sent"
+    result.data?.failed !== 0
   ) {
-    throw new MarzSmsError("MarzSMS did not confirm delivery of the verification message.");
+    throw new MarzSmsError(
+      "MarzSMS rejected or did not confirm the single-recipient SMS.",
+      response.status,
+      typeof result.error === "string" ? result.error.slice(0, 80) : null,
+      redactProviderMessage(result.message, [recipient, message]),
+    );
   }
 }
