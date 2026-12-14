@@ -5,6 +5,7 @@ interface MarzSmsResponse {
   data?: {
     successful?: number;
     failed?: number;
+    results?: Array<{ recipient?: string; status?: string }>;
   };
 }
 
@@ -28,6 +29,10 @@ function redactProviderMessage(value: unknown, secrets: string[]): string | null
     if (secret) message = message.split(secret).join("[redacted]");
   }
   return message;
+}
+
+function digitsOnly(value: string): string {
+  return value.replace(/\D/g, "");
 }
 
 export async function sendMarzSms(recipient: string, message: string): Promise<void> {
@@ -67,12 +72,20 @@ export async function sendMarzSms(recipient: string, message: string): Promise<v
     throw new MarzSmsError("MarzSMS returned an invalid response.", response.status);
   }
 
-  if (
-    !response.ok ||
-    result.success !== true ||
-    result.data?.successful !== 1 ||
-    result.data?.failed !== 0
-  ) {
+  const successfulResult = result.data?.results?.some((item) =>
+    item.status === "sent" &&
+    typeof item.recipient === "string" &&
+    digitsOnly(item.recipient) === digitsOnly(recipient)
+  ) === true;
+  const successCountConfirmed =
+    result.data?.successful === 1 && result.data?.failed === 0;
+  const hasExplicitFailure =
+    result.success === false ||
+    (typeof result.data?.failed === "number" && result.data.failed > 0);
+  const providerConfirmedSuccess =
+    result.success === true || successCountConfirmed || successfulResult;
+
+  if (!response.ok || hasExplicitFailure || !providerConfirmedSuccess) {
     throw new MarzSmsError(
       "MarzSMS rejected or did not confirm the single-recipient SMS.",
       response.status,

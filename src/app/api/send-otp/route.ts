@@ -171,7 +171,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "The SMS provider could not deliver the code." }, { status: 502 });
     }
 
-    return NextResponse.json({ success: true }, { status: 200 });
+    return NextResponse.json({ success: true, sentTo: phoneNumber }, { status: 200 });
   } catch (error) {
     console.error("Error sending verification code:", error);
     return NextResponse.json({ error: "Unable to send a verification code right now." }, { status: 500 });

@@ -101,6 +101,33 @@ test("MarzSMS accepts the documented single-recipient response", async () => {
   }
 });
 
+test("MarzSMS advances on a successful provider acknowledgement without counters", async () => {
+  const previousKey = process.env.MARZSMS_API_KEY;
+  const previousSecret = process.env.MARZSMS_API_SECRET;
+  const previousBase = process.env.MARZSMS_API_BASE;
+  const previousFetch = global.fetch;
+  process.env.MARZSMS_API_KEY = "test-key";
+  process.env.MARZSMS_API_SECRET = "test-secret";
+  process.env.MARZSMS_API_BASE = "https://sms.wearemarz.com/api/v1";
+  global.fetch = async () => new Response(JSON.stringify({
+    success: true,
+    message: "SMS sent to 1/1 recipient(s)",
+  }), { status: 200 });
+
+  try {
+    const { sendMarzSms } = loadTypeScriptModule("src/lib/marz-sms.ts");
+    await sendMarzSms("+256700000000", "Verification code");
+  } finally {
+    global.fetch = previousFetch;
+    if (previousKey === undefined) delete process.env.MARZSMS_API_KEY;
+    else process.env.MARZSMS_API_KEY = previousKey;
+    if (previousSecret === undefined) delete process.env.MARZSMS_API_SECRET;
+    else process.env.MARZSMS_API_SECRET = previousSecret;
+    if (previousBase === undefined) delete process.env.MARZSMS_API_BASE;
+    else process.env.MARZSMS_API_BASE = previousBase;
+  }
+});
+
 test("credit allocation spends earliest-expiring promo, trial, remaining promo, then purchased", () => {
   const credits = loadTypeScriptModule("src/lib/credits.ts", {
     "firebase-admin": {},

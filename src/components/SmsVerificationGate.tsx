@@ -32,11 +32,13 @@ export default function SmsVerificationGate({ onSuccess, onCancel }: SmsVerifica
         body: JSON.stringify({ phoneNumber }),
       });
 
-      await readApiResponse<{ success?: boolean }>(
+      const data = await readApiResponse<{ success?: boolean; sentTo?: string }>(
         res,
         "We couldn't send the verification code. Check the number and try again."
       );
 
+      if (typeof data.sentTo === "string") setPhoneNumber(data.sentTo);
+      setOtp("");
       setStep("otp");
     } catch (err: any) {
       setError(err.message);
@@ -97,8 +99,14 @@ export default function SmsVerificationGate({ onSuccess, onCancel }: SmsVerifica
           <p className="text-sm text-gray-500 mb-8 leading-relaxed px-4">
             {step === "phone"
               ? "Verify a Ugandan mobile number to receive 150 trial credits. Trial credits expire after 14 days."
-              : "Enter the six-digit verification code sent to your phone."}
+              : "Enter the six-digit verification code below. It expires in five minutes."}
           </p>
+
+          {step === "otp" && (
+            <p role="status" className="mb-6 rounded-lg border border-green-200 bg-green-50 p-3 text-sm font-semibold text-green-800">
+              Verification SMS sent to {phoneNumber}. Check your text messages.
+            </p>
+          )}
 
           {error && (
             <div className="mb-6 bg-red-50 text-red-600 text-xs font-bold p-3 rounded-lg border border-red-100">
