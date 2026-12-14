@@ -263,15 +263,6 @@ export async function POST(req: Request) {
         }),
       }));
     }
-    if (documentSettings.showPageNumbers) {
-      footerRuns.push(new docx.TextRun({
-        children: [docx.PageNumber.CURRENT],
-        ...(documentFormatting.fontFamily && { font: documentFormatting.fontFamily }),
-        ...(documentFormatting.fontSizePt !== undefined && {
-          size: Math.round(documentFormatting.fontSizePt * 2),
-        }),
-      }));
-    }
     const footer = footerRuns.length
       ? new docx.Footer({
           children: [new docx.Paragraph({ alignment: docx.AlignmentType.CENTER, children: footerRuns })],
@@ -291,12 +282,6 @@ export async function POST(req: Request) {
                 ...(margins.right !== undefined && { right: Math.round(margins.right * 1440) }),
                 ...(margins.bottom !== undefined && { bottom: Math.round(margins.bottom * 1440) }),
                 ...(margins.left !== undefined && { left: Math.round(margins.left * 1440) }),
-              },
-            }),
-            ...(documentSettings.showPageNumbers && {
-              pageNumbers: {
-                start: documentSettings.pageNumberStart,
-                formatType: docx.NumberFormat.DECIMAL,
               },
             }),
           },

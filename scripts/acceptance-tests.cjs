@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const ts = require("typescript");
+const zlib = require("node:zlib");
 
 const root = path.resolve(__dirname, "..");
 
@@ -25,6 +26,40 @@ function loadTypeScriptModule(relativePath, mocks = {}) {
     module.exports
   );
   return module.exports;
+}
+
+function pngChunk(type, data) {
+  const typeBytes = Buffer.from(type, "ascii");
+  const crcInput = Buffer.concat([typeBytes, data]);
+  let crc = 0xffffffff;
+  for (const byte of crcInput) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+  }
+  const chunk = Buffer.alloc(12 + data.length);
+  chunk.writeUInt32BE(data.length, 0);
+  typeBytes.copy(chunk, 4);
+  data.copy(chunk, 8);
+  chunk.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 8 + data.length);
+  return chunk;
+}
+
+function createPng(width, height) {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 6;
+  const rows = Buffer.alloc((width * 4 + 1) * height);
+  for (let y = 0; y < height; y += 1) rows[y * (width * 4 + 1)] = 0;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", zlib.deflateSync(rows)),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
 }
 
 test("credit tariffs accept documented boundaries and reject over-limit operations", () => {
@@ -409,4 +444,42 @@ test("Tiptap DOCX conversion retains profile formatting and rejects unsafe image
     }),
     converter.TiptapDocxConversionError
   );
+});
+
+test("basic editor shapes are exported as PNG drawings in DOCX", async () => {
+  const docx = require("docx");
+  const JSZip = require("jszip");
+  const converter = loadTypeScriptModule("src/lib/tiptapToDocx.ts", { docx });
+  const png = createPng(640, 400);
+  const blocks = await converter.tiptapToDocx({
+    type: "doc",
+    content: [{
+      type: "shape",
+      attrs: { shape: "arrow", pngData: png.toString("base64") },
+    }],
+  });
+  const document = new docx.Document({ sections: [{ children: blocks }] });
+  const buffer = await docx.Packer.toBuffer(document);
+  const zip = await JSZip.loadAsync(buffer);
+  const mediaName = Object.keys(zip.files).find((name) => /^word\/media\/.+\.png$/.test(name));
+
+  assert.ok(mediaName);
+  assert.deepEqual(await zip.file(mediaName).async("nodebuffer"), png);
+  await assert.rejects(
+    converter.tiptapToDocx({ type: "doc", content: [{ type: "shape", attrs: { shape: "arrow" } }] }),
+    converter.TiptapDocxConversionError
+  );
+});
+
+test("document settings ignore legacy automatic page-number preferences", () => {
+  const settings = loadTypeScriptModule("src/lib/document-settings.ts");
+  assert.deepEqual(settings.normalizeDocumentSettings({
+    headerText: "Research",
+    footerText: "Draft",
+    showPageNumbers: true,
+    pageNumberStart: 5,
+  }), {
+    headerText: "Research",
+    footerText: "Draft",
+  });
 });

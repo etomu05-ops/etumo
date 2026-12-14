@@ -34,6 +34,7 @@ const allowedNodeTypes = new Set([
   "tableHeader",
   "tableCell",
   "image",
+  "shape",
   "pageBreak",
 ]);
 const allowedMarkTypes = new Set(["bold", "italic", "strike", "underline", "code", "link", "textStyle"]);
@@ -72,8 +73,8 @@ function sanitizeEditorNode(
     throw new InvalidEditorContentError("Only text nodes may contain text.");
   }
 
-  if (value.type === "image" && value.attrs === undefined) {
-    throw new InvalidEditorContentError("Images require valid attributes.");
+  if ((value.type === "image" || value.type === "shape") && value.attrs === undefined) {
+    throw new InvalidEditorContentError("Images and shapes require valid attributes.");
   }
   if (value.attrs !== undefined) {
     if (!isRecord(value.attrs)) {
@@ -148,6 +149,28 @@ function sanitizeEditorNode(
         ...(typeof value.attrs.height === "number" && Number.isSafeInteger(value.attrs.height) &&
           value.attrs.height >= 10 && value.attrs.height <= 2_000 && { height: value.attrs.height }),
       };
+    } else if (value.type === "shape") {
+      const shape = value.attrs.shape;
+      const pngData = value.attrs.pngData;
+      if (
+        !["rectangle", "ellipse", "line", "arrow"].includes(String(shape)) ||
+        typeof pngData !== "string" ||
+        pngData.length > 200_000 ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(pngData)
+      ) {
+        throw new InvalidEditorContentError("The saved shape is invalid.");
+      }
+      const png = Buffer.from(pngData, "base64");
+      const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      if (
+        png.length < 24 ||
+        !png.subarray(0, 8).equals(pngSignature) ||
+        png.readUInt32BE(16) !== 640 ||
+        png.readUInt32BE(20) !== 400
+      ) {
+        throw new InvalidEditorContentError("The shape image data is invalid.");
+      }
+      node.attrs = { shape, pngData };
     }
   }
 
@@ -222,6 +245,7 @@ function extractText(node: EditorNode): string {
   if (node.type === "hardBreak" || node.type === "horizontalRule") return "\n";
   if (node.type === "pageBreak") return "\n[PAGE BREAK]\n";
   if (node.type === "image") return `[Image: ${node.attrs?.alt || "inserted image"}]`;
+  if (node.type === "shape") return `[Shape: ${node.attrs?.shape || "illustration"}]`;
   const content = node.content || [];
   if (node.type === "heading") {
     const level = typeof node.attrs?.level === "number" ? node.attrs.level : 1;
@@ -323,7 +347,7 @@ export async function PUT(req: Request) {
       ? undefined
       : parseDocumentSettings(body.documentSettings);
     if (body.documentSettings !== undefined && !documentSettings) {
-      return NextResponse.json({ error: "Document header, footer, or page-number settings are invalid." }, { status: 400 });
+      return NextResponse.json({ error: "Document header or footer settings are invalid." }, { status: 400 });
     }
 
     let contentJson: EditorNode;

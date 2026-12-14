@@ -22,6 +22,7 @@ import {
   parseDocumentSettings,
 } from "@/lib/document-settings";
 import type { DocumentSettings } from "@/lib/document-settings";
+import { getEditorShapeSvg, isEditorShape, type EditorShape } from "@/lib/editor-shapes";
 import SupervisorCollectionsPanel from "@/components/SupervisorCollectionsPanel";
 
 interface ResearchEditorProps {
@@ -94,6 +95,96 @@ const PageBreakNode = Node.create({
   renderHTML: () => ["div", { "data-page-break": "true", class: "editor-page-break" }],
 });
 
+function getShapeElement(shape: EditorShape) {
+  switch (shape) {
+    case "rectangle":
+      return ["rect", { x: "28", y: "28", width: "584", height: "344", rx: "4", fill: "#dbeafe", stroke: "#1f2937", "stroke-width": "8" }] as const;
+    case "ellipse":
+      return ["ellipse", { cx: "320", cy: "200", rx: "260", ry: "150", fill: "#dcfce7", stroke: "#1f2937", "stroke-width": "8" }] as const;
+    case "line":
+      return ["line", { x1: "40", y1: "200", x2: "600", y2: "200", stroke: "#1f2937", "stroke-width": "10", "stroke-linecap": "round" }] as const;
+    case "arrow":
+      return [
+        "g",
+        {},
+        ["line", { x1: "40", y1: "200", x2: "560", y2: "200", stroke: "#1f2937", "stroke-width": "10", "stroke-linecap": "round" }],
+        ["polygon", { points: "540,130 620,200 540,270", fill: "#1f2937" }],
+      ] as const;
+  }
+}
+
+const ShapeNode = Node.create({
+  name: "shape",
+  group: "block",
+  atom: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      shape: {
+        default: "rectangle",
+        parseHTML: (element) => element.getAttribute("data-research-shape") || "rectangle",
+      },
+      pngData: { default: null, parseHTML: () => null },
+    };
+  },
+  parseHTML: () => [{ tag: "div[data-research-shape]" }],
+  renderHTML({ node }) {
+    const shape = isEditorShape(node.attrs.shape) ? node.attrs.shape : "rectangle";
+    return [
+      "div",
+      {
+        "data-research-shape": shape,
+        contenteditable: "false",
+        class: "my-4 inline-block max-w-full rounded border border-dashed border-gray-400 p-1",
+      },
+      ["svg", {
+        xmlns: "http://www.w3.org/2000/svg",
+        width: "320",
+        height: "200",
+        viewBox: "0 0 640 400",
+        role: "img",
+        "aria-label": `${shape} shape`,
+        class: "max-w-full",
+      }, getShapeElement(shape)],
+    ];
+  },
+});
+
+async function rasterizeShape(shape: EditorShape): Promise<string> {
+  const image = new window.Image();
+  const objectUrl = URL.createObjectURL(new Blob([getEditorShapeSvg(shape)], { type: "image/svg+xml" }));
+  try {
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error("Unable to prepare a shape for saving."));
+      image.src = objectUrl;
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = 640;
+    canvas.height = 400;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Your browser cannot prepare shapes for saving.");
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/png").split(",")[1];
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+async function attachShapeImages(content: JSONContent): Promise<JSONContent> {
+  const copy = JSON.parse(JSON.stringify(content)) as JSONContent;
+  const visit = async (node: JSONContent): Promise<void> => {
+    if (node.type === "shape") {
+      const shape = node.attrs?.shape;
+      if (!isEditorShape(shape)) throw new Error("The document contains an unsupported shape.");
+      node.attrs = { ...node.attrs, pngData: await rasterizeShape(shape) };
+    }
+    if (node.content) await Promise.all(node.content.map(visit));
+  };
+  await visit(copy);
+  return copy;
+}
+
 export default function ResearchEditor({
   projectId,
   sectionKey,
@@ -110,6 +201,9 @@ export default function ResearchEditor({
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<"saved" | "unsaved" | "saving" | "error">("saved");
+  const [showToolbar, setShowToolbar] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [imageUrl, setImageUrl] = useState("");
   const [fontFamily, setFontFamily] = useState("");
@@ -130,6 +224,7 @@ export default function ResearchEditor({
   const [rememberQuickEdit, setRememberQuickEdit] = useState(false);
   const [quickEditPreferenceLoaded, setQuickEditPreferenceLoaded] = useState(false);
   const [showSupervisorCollections, setShowSupervisorCollections] = useState(false);
+  const loadedRef = useRef(false);
   const quickEditPreferenceKey = `etomu:quick-edit-confirmation:v1:${projectId}`;
 
   const extensions = useMemo(() => [
@@ -145,6 +240,7 @@ export default function ResearchEditor({
     TableCell,
     Image.configure({ allowBase64: false }),
     PageBreakNode,
+    ShapeNode,
   ], []);
 
   const editor = useEditor({
@@ -154,6 +250,10 @@ export default function ResearchEditor({
     onUpdate: ({ editor: currentEditor }) => {
       const text = currentEditor.getText().trim();
       setWordCount(text ? text.split(/\s+/).length : 0);
+      if (loadedRef.current) {
+        setHasUnsavedChanges(true);
+        setSaveStatus("unsaved");
+      }
     },
     onSelectionUpdate: ({ editor: currentEditor }) => {
       const { from, to } = currentEditor.state.selection;
@@ -211,7 +311,14 @@ export default function ResearchEditor({
             ...appendedDocument.content,
           ]);
         }
-        if (active) setLoaded(true);
+        if (active) {
+          loadedRef.current = true;
+          setLoaded(true);
+          if (appendTextOnLoad?.trim()) {
+            setHasUnsavedChanges(true);
+            setSaveStatus("unsaved");
+          }
+        }
       } catch (loadError) {
         if (active) setError(loadError instanceof Error ? loadError.message : "Unable to load saved editor content.");
       } finally {
@@ -234,13 +341,15 @@ export default function ResearchEditor({
     setWordCount(text ? text.split(/\s+/).length : 0);
   }, [editor]);
 
-  const save = useCallback(async () => {
-    if (!editor || saving) return;
+  const save = useCallback(async (): Promise<boolean> => {
+    if (!editor || saving) return false;
     setSaving(true);
+    setSaveStatus("saving");
     setError(null);
     try {
       const idToken = await auth.currentUser?.getIdToken();
       if (!idToken) throw new Error("Please sign in again before saving.");
+      const contentJson = await attachShapeImages(editor.getJSON());
       const response = await fetch("/api/sections", {
         method: "PUT",
         headers: {
@@ -250,7 +359,7 @@ export default function ResearchEditor({
         body: JSON.stringify({
           projectId,
           sectionKey,
-          contentJson: editor.getJSON(),
+          contentJson,
           documentSettings,
         }),
       });
@@ -262,12 +371,33 @@ export default function ResearchEditor({
         throw new Error("The server did not return the saved section text.");
       }
       onSaved(data.contentText);
+      setHasUnsavedChanges(false);
+      setSaveStatus("saved");
+      return true;
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Unable to save this section.");
+      setSaveStatus("error");
+      return false;
     } finally {
       setSaving(false);
     }
   }, [documentSettings, editor, onSaved, projectId, saving, sectionKey]);
+
+  useEffect(() => {
+    if (!loaded || !hasUnsavedChanges || saving || saveStatus !== "unsaved") return;
+    const timeout = window.setTimeout(() => void save(), 1_000);
+    return () => window.clearTimeout(timeout);
+  }, [hasUnsavedChanges, loaded, save, saveStatus, saving]);
+
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warnBeforeLeaving);
+    return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
+  }, [hasUnsavedChanges]);
 
   const requestHighlightQuote = async (action: HighlightAction) => {
     const activeSelection = selectionRef.current || selection;
@@ -446,10 +576,26 @@ export default function ResearchEditor({
       setError("Browser storage is unavailable; the confirmation preference was not changed.");
     }
   };
+  const updateDocumentSettings = (update: (current: DocumentSettings) => DocumentSettings) => {
+    setDocumentSettings(update);
+    if (loadedRef.current) {
+      setHasUnsavedChanges(true);
+      setSaveStatus("unsaved");
+    }
+  };
+  const insertShape = (shape: EditorShape) => {
+    editor.chain().focus().insertContent({ type: "shape", attrs: { shape } }).run();
+  };
+  const cancelEditing = async () => {
+    if (saving) return;
+    if (hasUnsavedChanges && !(await save())) return;
+    onCancel();
+  };
 
   return (
     <div className="flex h-full flex-col bg-gray-100">
-      <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 bg-white p-3">
+      <div className="sticky top-0 z-30 border-b border-gray-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center gap-2 p-3">
         <button
           type="button"
           onClick={() => setShowSupervisorCollections((open) => !open)}
@@ -458,6 +604,46 @@ export default function ResearchEditor({
         >
           {showSupervisorCollections ? "Close sharing panel" : "Share with supervisor"}
         </button>
+        <span role="status" className={`ml-auto text-xs font-semibold ${
+          saveStatus === "error" ? "text-red-700" : saveStatus === "unsaved" ? "text-amber-700" : "text-green-700"
+        }`}>
+          {saveStatus === "saving" ? "Saving changes..." : saveStatus === "error" ? "Save failed" : saveStatus === "unsaved" ? "Unsaved changes" : "All changes saved"}
+        </span>
+        <button
+          type="button"
+          disabled={!loaded || loading || saving}
+          onClick={() => void save()}
+          className="rounded-lg bg-black px-4 py-2 text-xs font-bold text-white hover:bg-gray-800 disabled:bg-gray-400"
+        >
+          {saving ? "Saving..." : "Save changes"}
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowToolbar((visible) => !visible)}
+          aria-label={showToolbar ? "Hide formatting toolbar" : "Show formatting toolbar"}
+          title={showToolbar ? "Hide formatting toolbar" : "Show formatting toolbar"}
+          className="rounded-lg border border-gray-300 p-2 text-gray-700 hover:bg-gray-100"
+        >
+          <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            {showToolbar
+              ? <path fillRule="evenodd" d="M5.22 12.78a.75.75 0 0 0 1.06 0L10 9.06l3.72 3.72a.75.75 0 1 0 1.06-1.06l-4.25-4.25a.75.75 0 0 0-1.06 0l-4.25 4.25a.75.75 0 0 0 0 1.06Z" clipRule="evenodd" />
+              : <path fillRule="evenodd" d="M5.22 7.22a.75.75 0 0 1 1.06 0L10 10.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 8.28a.75.75 0 0 1 0-1.06Z" clipRule="evenodd" />}
+          </svg>
+        </button>
+        </div>
+        {showToolbar ? (
+        <div className="border-t border-gray-100 p-3">
+        <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+        <div role="group" aria-label="Undo and redo" className="flex flex-col gap-1">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">History</span>
+          <div className="flex gap-1">
+            <button type="button" disabled={!loaded || saving || !editor.can().undo()} onClick={() => editor.chain().focus().undo().run()} className="editor-tool" title="Undo">Undo</button>
+            <button type="button" disabled={!loaded || saving || !editor.can().redo()} onClick={() => editor.chain().focus().redo().run()} className="editor-tool" title="Redo">Redo</button>
+          </div>
+        </div>
+        <div role="group" aria-label="Text formatting" className="flex flex-col gap-1">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Text</span>
+          <div className="flex flex-wrap items-center gap-2">
         <button type="button" disabled={!loaded || saving} onClick={() => editor.chain().focus().toggleBold().run()} className="editor-tool font-bold">B</button>
         <button type="button" disabled={!loaded || saving} onClick={() => editor.chain().focus().toggleItalic().run()} className="editor-tool italic">I</button>
         <button type="button" disabled={!loaded || saving} onClick={() => editor.chain().focus().toggleUnderline().run()} className="editor-tool underline">U</button>
@@ -495,6 +681,11 @@ export default function ResearchEditor({
             <option key={size} value={`${size}pt`}>{size} pt</option>
           ))}
         </select>
+          </div>
+        </div>
+        <div role="group" aria-label="Paragraph formatting" className="flex flex-col gap-1">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Paragraph</span>
+          <div className="flex flex-wrap items-center gap-2">
         <button type="button" disabled={!loaded || saving} onClick={() => editor.chain().focus().toggleBulletList().run()} className="editor-tool">Bullets</button>
         <button type="button" disabled={!loaded || saving} onClick={() => editor.chain().focus().toggleOrderedList().run()} className="editor-tool">Numbered</button>
         <button type="button" disabled={!loaded || saving} onClick={() => editor.chain().focus().setTextAlign("left").run()} className="editor-tool">Left</button>
@@ -533,6 +724,11 @@ export default function ResearchEditor({
           <option value="1.5">1.5 in</option>
           <option value="2">2 in</option>
         </select>
+          </div>
+        </div>
+        <div role="group" aria-label="Insert objects" className="flex flex-col gap-1">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Insert</span>
+          <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           disabled={!loaded || saving}
@@ -541,6 +737,22 @@ export default function ResearchEditor({
         >
           Insert table
         </button>
+        <select
+          defaultValue=""
+          disabled={!loaded || saving}
+          onChange={(event) => {
+            if (isEditorShape(event.target.value)) insertShape(event.target.value);
+            event.target.value = "";
+          }}
+          aria-label="Insert shape"
+          className="rounded border border-gray-300 px-2 py-1 text-xs"
+        >
+          <option value="">Insert shape</option>
+          <option value="rectangle">Rectangle</option>
+          <option value="ellipse">Circle / oval</option>
+          <option value="line">Line</option>
+          <option value="arrow">Arrow</option>
+        </select>
         <button type="button" disabled={!loaded || saving} onClick={() => editor.chain().focus().setHorizontalRule().run()} className="editor-tool">
           Page divider
         </button>
@@ -564,7 +776,28 @@ export default function ResearchEditor({
           />
           <button type="button" disabled={!loaded || saving || !imageUrl} onClick={addImage} className="editor-tool">Add image</button>
         </div>
-        <span className="ml-auto text-xs text-gray-500">{wordCount} words · about {pageEstimate} pages</span>
+          </div>
+        </div>
+        <span className="ml-auto pb-2 text-xs text-gray-500">{wordCount} words · about {pageEstimate} pages</span>
+        </div>
+        </div>
+        ) : (
+          <div className="group flex justify-center border-t border-gray-100 px-3 py-1">
+            <button
+              type="button"
+              onClick={() => setShowToolbar(true)}
+              className="flex items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900"
+              title="Show formatting tools"
+            >
+              <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                <path fillRule="evenodd" d="M5.22 7.22a.75.75 0 0 1 1.06 0L10 10.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 8.28a.75.75 0 0 1 0-1.06Z" clipRule="evenodd" />
+              </svg>
+              <span className="max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-all group-hover:max-w-40 group-hover:opacity-100">
+                Show formatting tools
+              </span>
+            </button>
+          </div>
+        )}
       </div>
 
       {showSupervisorCollections && (
@@ -585,14 +818,15 @@ export default function ResearchEditor({
         </div>
       )}
 
-      <div className="grid gap-3 border-b border-gray-200 bg-white px-3 py-3 sm:grid-cols-2 lg:grid-cols-4">
+      {showToolbar && (
+      <div className="grid gap-3 border-b border-gray-200 bg-white px-3 py-3 sm:grid-cols-2">
         <label className="text-xs font-semibold text-gray-600">
           Running header
           <input
             type="text"
             maxLength={160}
             value={documentSettings.headerText}
-            onChange={(event) => setDocumentSettings((current) => ({ ...current, headerText: event.target.value }))}
+            onChange={(event) => updateDocumentSettings((current) => ({ ...current, headerText: event.target.value }))}
             disabled={!loaded || saving}
             className="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm font-normal text-gray-900"
           />
@@ -603,45 +837,16 @@ export default function ResearchEditor({
             type="text"
             maxLength={160}
             value={documentSettings.footerText}
-            onChange={(event) => setDocumentSettings((current) => ({ ...current, footerText: event.target.value }))}
+            onChange={(event) => updateDocumentSettings((current) => ({ ...current, footerText: event.target.value }))}
             disabled={!loaded || saving}
             className="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm font-normal text-gray-900"
           />
         </label>
-        <label className="flex items-center gap-2 text-xs font-semibold text-gray-600">
-          <input
-            type="checkbox"
-            checked={documentSettings.showPageNumbers}
-            onChange={(event) => setDocumentSettings((current) => ({
-              ...current,
-              showPageNumbers: event.target.checked,
-            }))}
-            disabled={!loaded || saving}
-          />
-          Show page numbers
-        </label>
-        <label className="text-xs font-semibold text-gray-600">
-          Main-text page number starts at
-          <input
-            type="number"
-            min={1}
-            max={999}
-            value={documentSettings.pageNumberStart}
-            onChange={(event) => setDocumentSettings((current) => ({
-              ...current,
-              pageNumberStart: Number.isSafeInteger(Number(event.target.value)) &&
-                Number(event.target.value) >= 1 && Number(event.target.value) <= 999
-                ? Number(event.target.value)
-                : current.pageNumberStart,
-            }))}
-            disabled={!loaded || saving}
-            className="mt-1 w-full rounded border border-gray-300 px-2 py-1.5 text-sm font-normal text-gray-900"
-          />
-        </label>
-        <p className="text-xs text-gray-500 sm:col-span-2 lg:col-span-4">
-          Header, footer, and numbering settings are saved with this section and included in DOCX exports.
+        <p className="text-xs text-gray-500 sm:col-span-2">
+          Header and footer settings autosave with this section and are included in DOCX exports. Page numbers are not added automatically.
         </p>
       </div>
+      )}
 
       {selection && !proposal && (
         <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 bg-white px-3 py-2">
@@ -714,11 +919,11 @@ export default function ResearchEditor({
       </div>
 
       <div className="flex justify-end gap-3 border-t border-gray-200 bg-white p-4">
-        <button type="button" onClick={onCancel} disabled={saving} className="rounded-lg px-4 py-2 text-sm font-bold text-gray-600 hover:bg-gray-100">
+        <button type="button" onClick={() => void cancelEditing()} disabled={saving} className="rounded-lg px-4 py-2 text-sm font-bold text-gray-600 hover:bg-gray-100">
           Cancel
         </button>
         <button type="button" onClick={() => void save()} disabled={!loaded || loading || saving} className="rounded-lg bg-black px-5 py-2 text-sm font-bold text-white disabled:bg-gray-400">
-          {saving ? "Saving..." : "Save section"}
+          {saving ? "Saving..." : "Save changes"}
         </button>
       </div>
       <OperationConfirmModal

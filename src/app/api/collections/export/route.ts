@@ -178,7 +178,6 @@ export async function POST(req: Request) {
                 ...(formatting.marginsInches.left !== undefined && { left: Math.round(formatting.marginsInches.left * 1440) }),
               },
             }),
-            pageNumbers: { start: 1, formatType: docx.NumberFormat.DECIMAL },
           },
         },
         headers: isWatermarked ? {
@@ -195,23 +194,22 @@ export async function POST(req: Request) {
             })],
           }),
         } : undefined,
-        footers: {
-          default: new docx.Footer({
-            children: [new docx.Paragraph({
-              alignment: docx.AlignmentType.CENTER,
-              children: [
-                ...(isWatermarked ? [new docx.TextRun({
-                  text: "ETOMU.COM FREE EVALUATION COPY · ",
+        ...(isWatermarked && {
+          footers: {
+            default: new docx.Footer({
+              children: [new docx.Paragraph({
+                alignment: docx.AlignmentType.CENTER,
+                children: [new docx.TextRun({
+                  text: "ETOMU.COM FREE EVALUATION COPY",
                   color: "D97706",
                   bold: true,
                   size: 10,
                   font: "Arial",
-                })] : []),
-                new docx.TextRun({ children: [docx.PageNumber.CURRENT] }),
-              ],
-            })],
-          }),
-        },
+                })],
+              })],
+            }),
+          },
+        }),
         children,
       }],
     });

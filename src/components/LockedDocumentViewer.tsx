@@ -6,22 +6,6 @@ interface LockedDocumentViewerProps {
   content: string;
 }
 
-// Helper to convert numbers to lowercase Roman numerals
-const toRoman = (num: number): string => {
-  const roman: Record<string, number> = {
-    m: 1000, cm: 900, d: 500, cd: 400,
-    c: 100, xc: 90, l: 50, xl: 40,
-    x: 10, ix: 9, v: 5, iv: 4, i: 1
-  };
-  let str = '';
-  for (let key in roman) {
-    let q = Math.floor(num / roman[key]);
-    num -= q * roman[key];
-    str += key.repeat(q);
-  }
-  return str;
-};
-
 export default function LockedDocumentViewer({ content }: LockedDocumentViewerProps) {
   useEffect(() => {
     // 🚨 MAXIMUM SECURITY: JavaScript-level protection
@@ -72,8 +56,6 @@ export default function LockedDocumentViewer({ content }: LockedDocumentViewerPr
             return (
               <div key={idx} className={`flex items-end mb-2 text-sm md:text-[16px] leading-[2] ${isMainChapter ? 'mt-4 font-bold' : ''}`}>
                 <span>{leftText}</span>
-                <div className="flex-1 border-b-2 border-dotted border-gray-400 mx-2 mb-1.5 opacity-60"></div>
-                <span>{lastCol}</span>
               </div>
             );
           }
@@ -193,40 +175,10 @@ export default function LockedDocumentViewer({ content }: LockedDocumentViewerPr
     pages.push(currentPage.join('\n'));
   }
 
-  // 🚨 3. ACADEMIC NUMBERING ENGINE
-  const firstChapterIndex = pages.findIndex(page => /^#\s*CHAPTER\b/im.test(page));
-  const isPrelimOnly = firstChapterIndex === -1 && pages.some(page => 
-    pageBreakTriggers.some(trigger => page.toUpperCase().includes(`# ${trigger}`))
-  );
-  
-  // Does this preview include a Cover Page at the start?
-  const hasCoverPage = (firstChapterIndex > 0 || isPrelimOnly);
-
   return (
     <div className="bg-gray-200 py-6 md:py-10 px-2 md:px-10 overflow-y-auto locked-document-viewer select-none flex flex-col gap-6 md:gap-8 items-center min-h-[80vh]">
 
       {pages.map((pageContent, index) => {
-        let displayPageNumber = "";
-        
-        if (hasCoverPage && index === 0) {
-          // Hide number on Cover Page
-          displayPageNumber = ""; 
-        } else if (firstChapterIndex !== -1) {
-          // Mixed Document (Full Compilation)
-          if (index < firstChapterIndex) {
-            displayPageNumber = toRoman(index); 
-          } else {
-            displayPageNumber = (index - firstChapterIndex + 1).toString(); 
-          }
-        } else {
-          // Isolated Preview
-          if (isPrelimOnly) {
-            displayPageNumber = toRoman(index); 
-          } else {
-            displayPageNumber = (index + 1).toString(); 
-          }
-        }
-
         return (
           // RESPONSIVE A4 PAGE CONTAINER
           <div 
@@ -247,10 +199,6 @@ export default function LockedDocumentViewer({ content }: LockedDocumentViewerPr
               {formatText(pageContent)}
             </div>
 
-            {/* Page Number */}
-            <div className="absolute bottom-[10mm] md:bottom-[15mm] left-0 w-full text-center text-xs md:text-sm text-gray-500 font-serif font-bold tracking-widest">
-              {displayPageNumber}
-            </div>
           </div>
         );
       })}

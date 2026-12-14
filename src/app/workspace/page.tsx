@@ -1210,12 +1210,14 @@ function WorkspaceContent() {
               )}
             </div>
 
-            <button 
-              onClick={closePreview}
-              className="text-xs font-bold text-gray-500 hover:text-red-600 uppercase tracking-widest transition-colors flex items-center gap-2 px-2 py-2"
-            >
-              Close Preview ✕
-            </button>
+            {!isEditingSection && (
+              <button
+                onClick={closePreview}
+                className="text-xs font-bold text-gray-500 hover:text-red-600 uppercase tracking-widest transition-colors flex items-center gap-2 px-2 py-2"
+              >
+                Close Preview ✕
+              </button>
+            )}
           </div>
 
           {isEditingSection && previewChapter !== "FULL_DOCUMENT" ? (
@@ -1242,8 +1244,6 @@ function WorkspaceContent() {
                 setProject((previous) => previous
                   ? { ...previous, content: { ...previous.content, [previewChapter]: contentText } }
                   : previous);
-                setIsEditingSection(false);
-                setAnalysisAppendText(undefined);
               }}
             />
           ) : (

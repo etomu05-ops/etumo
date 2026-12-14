@@ -115,6 +115,38 @@ async function createImageRun(node: TiptapNode): Promise<docx.ImageRun> {
   });
 }
 
+function createShapeRun(node: TiptapNode): docx.ImageRun {
+  const shape = node.attrs?.shape;
+  const pngData = node.attrs?.pngData;
+  if (
+    !["rectangle", "ellipse", "line", "arrow"].includes(String(shape)) ||
+    typeof pngData !== "string" ||
+    pngData.length > 200_000 ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(pngData)
+  ) {
+    throw new TiptapDocxConversionError("Save the shape again before exporting this document.");
+  }
+  const data = Buffer.from(pngData, "base64");
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (
+    data.length < 24 ||
+    !data.subarray(0, 8).equals(signature) ||
+    data.readUInt32BE(16) !== 640 ||
+    data.readUInt32BE(20) !== 400
+  ) {
+    throw new TiptapDocxConversionError("The saved shape image is invalid.");
+  }
+  return new docx.ImageRun({
+    data,
+    transformation: { width: 360, height: 225 },
+    altText: {
+      title: `${shape} shape`,
+      description: `${shape} inserted in the research editor`,
+      name: "research-shape",
+    },
+  });
+}
+
 function createTextRun(
   node: TiptapNode,
   formatting: GuidelinesFormattingRules,
@@ -352,6 +384,11 @@ async function nodeToBlocks(
         alignment: docx.AlignmentType.CENTER,
       })];
     }
+    case "shape":
+      return [new docx.Paragraph({
+        children: [createShapeRun(node)],
+        alignment: docx.AlignmentType.CENTER,
+      })];
     case "pageBreak":
       return [new docx.Paragraph({ text: "", pageBreakBefore: true })];
     case "horizontalRule":
