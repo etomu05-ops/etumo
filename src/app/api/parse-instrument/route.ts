@@ -1,6 +1,12 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { NextResponse } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
+import {
+  billGeminiOperation,
+  getAiCreditError,
+  releaseGeminiOperation,
+  reserveGeminiOperation,
+} from "@/lib/ai-billing";
 import { getAdminDb } from "@/lib/firebase-admin";
 import { getAuthenticatedUserId } from "@/lib/server-auth";
 import { DOCX_MIME_TYPE, DocxTextExtractionError, extractDocxText, isDocxUpload } from "@/lib/docx-text";
@@ -28,7 +34,10 @@ const cascade = [
     for (let attempt = 1; attempt <= MAX_RETRIES_PER_MODEL; attempt++) {
       try {
         console.log(`[Instrument Parse - Attempt ${attempt}] Sending request to ${currentModelName}...`);
-        return await model.generateContent(promptParts);
+        return {
+          result: await model.generateContent(promptParts),
+          model: currentModelName,
+        };
       } catch (error: any) {
         // Detect 503 Service Unavailable or High Demand errors
         const isTrafficError = 
@@ -57,8 +66,12 @@ const cascade = [
 }
 
 export async function POST(req: Request) {
+  let userId: string | null = null;
+  let reservationId: string | null = null;
+  let settled = false;
+  let instrumentId: string | null = null;
   try {
-    const userId = await getAuthenticatedUserId(req);
+    userId = await getAuthenticatedUserId(req);
     if (!userId) {
       return NextResponse.json({ error: "Sign in before digitizing a research instrument." }, { status: 401 });
     }
@@ -111,8 +124,9 @@ export async function POST(req: Request) {
       : [{ inlineData: { data: base64Data, mimeType } }, prompt];
 
     // Process via our universal resiliency cascade
-    const result = await parseInstrumentWithResiliency(promptParts);
-    let responseText = result.response.text().trim();
+    reservationId = await reserveGeminiOperation(userId, "instrument-parsing");
+    const generation = await parseInstrumentWithResiliency(promptParts);
+    let responseText = generation.result.response.text().trim();
 
     // 🚨 BULLETPROOF CLEANUP
     responseText = responseText.replace(/`{3}(json)?/gi, "").replace(/`{3}/g, "").trim();
@@ -159,15 +173,48 @@ export async function POST(req: Request) {
       previewText,
       createdAt: FieldValue.serverTimestamp(),
     });
+    instrumentId = instrumentRef.id;
+    const billing = await billGeminiOperation({
+      userId,
+      operation: "instrument-parsing",
+      reservationId,
+      model: generation.model,
+      usageMetadata: generation.result.response.usageMetadata,
+    });
+    settled = true;
 
     return NextResponse.json({ 
       success: true, 
       instrumentId: instrumentRef.id,
+      ...billing,
       ...extractedData 
     }, { status: 200 });
 
   } catch (error: any) {
     console.error("Error parsing instrument:", error);
+    if (instrumentId && !settled) {
+      try {
+        await getAdminDb().collection("instruments").doc(instrumentId).delete();
+      } catch (cleanupError) {
+        console.error("Failed to remove an unbilled instrument draft:", cleanupError);
+      }
+    }
+    if (reservationId && userId && !settled) {
+      try {
+        await releaseGeminiOperation(userId, reservationId);
+      } catch (releaseError) {
+        console.error("Failed to release instrument-parsing credits:", releaseError);
+      }
+    }
+    const billingError = getAiCreditError(error);
+    if (billingError) {
+      return NextResponse.json({
+        code: billingError.code,
+        error: billingError.message,
+        ...(billingError.packages && { packages: billingError.packages }),
+        ...billingError.details,
+      }, { status: billingError.status });
+    }
 
     if (error instanceof DocxTextExtractionError) {
       return NextResponse.json({ error: error.message }, { status: 400 });

@@ -243,7 +243,12 @@ export async function POST(req: Request) {
     correctedText = correctedText.replace(/^(Here is|Sure|Certainly|I have).*?\n/i, "").trim();
 
     // 5. Update the Firestore database with the new version
-    const responsePayload = { success: true, updatedContent: correctedText };
+    const aiUsage = getGeminiUsageLog(generation.model, generation.result.response.usageMetadata);
+    const responsePayload = {
+      success: true,
+      updatedContent: correctedText,
+      creditsCharged: aiUsage.creditsCharged,
+    };
     const updatedEditorContent = plainTextToEditorDocument(correctedText);
     const updatedContentHash = createHash("sha256").update(JSON.stringify(updatedEditorContent)).digest("hex");
     await settleCredits(userId, reservationId, responsePayload, async (transaction) => {
@@ -272,10 +277,7 @@ export async function POST(req: Request) {
         [`content.${chapterKey}`]: correctedText,
         updatedAt: FieldValue.serverTimestamp(),
       });
-    }, getGeminiUsageLog(
-      generation.model,
-      generation.result.response.usageMetadata
-    ));
+    }, aiUsage);
     settled = true;
     const creditBalance = await getCreditBalance(userId);
 

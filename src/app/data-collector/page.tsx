@@ -15,6 +15,7 @@ interface AnalysisData {
   sectionCount: number;
   instrumentId: string;
   previewText: string; 
+  creditsCharged: number;
 }
 
 export default function DataCollectorPage() {
@@ -79,7 +80,8 @@ export default function DataCollectorPage() {
         questionCount: data.questionCount,
         sectionCount: data.sectionCount,
         instrumentId: data.instrumentId,
-        previewText: data.previewText || "No text extracted."
+        previewText: data.previewText || "No text extracted.",
+        creditsCharged: data.creditsCharged,
       });
 
       setStep("checkout");
@@ -264,6 +266,9 @@ export default function DataCollectorPage() {
                   <span className="text-[10px] font-bold uppercase tracking-widest text-gray-500">Data Sections</span>
                 </div>
               </div>
+              <p className="mt-4 text-xs font-semibold text-green-900">
+                AI document analysis used {analysisData.creditsCharged} credits based on Gemini token usage.
+              </p>
             </div>
 
             <div className="bg-gray-50 border border-gray-200 p-5 rounded-xl">

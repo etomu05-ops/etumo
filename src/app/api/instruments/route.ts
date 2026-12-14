@@ -1,5 +1,11 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { NextResponse } from "next/server";
+import {
+  billGeminiOperation,
+  getAiCreditError,
+  releaseGeminiOperation,
+  reserveGeminiOperation,
+} from "@/lib/ai-billing";
 import { getAuthenticatedUserId } from "@/lib/server-auth";
 
 // Initialize AI without binding a specific model globally
@@ -27,7 +33,10 @@ const cascade = [
     for (let attempt = 1; attempt <= MAX_RETRIES_PER_MODEL; attempt++) {
       try {
         console.log(`[Instrument Gen - Attempt ${attempt}] Sending request to ${currentModelName}...`);
-        return await model.generateContent(prompt);
+        return {
+          result: await model.generateContent(prompt),
+          model: currentModelName,
+        };
       } catch (error: any) {
         // Detect 503 Service Unavailable or High Demand errors
         const isTrafficError = 
@@ -58,8 +67,11 @@ const cascade = [
 }
 
 export async function POST(req: Request) {
+  let userId: string | null = null;
+  let reservationId: string | null = null;
+  let settled = false;
   try {
-    const userId = await getAuthenticatedUserId(req);
+    userId = await getAuthenticatedUserId(req);
     if (!userId) return NextResponse.json({ error: "Sign in to create a research instrument." }, { status: 401 });
     const { topic, course, type } = await req.json();
 
@@ -80,16 +92,42 @@ export async function POST(req: Request) {
     `;
 
     // Generate the Instrument using the Resilient Fallback Engine
-    const result = await generateInstrumentWithResiliency(prompt);
-    let instrumentText = result.response.text().trim();
+    reservationId = await reserveGeminiOperation(userId, "instrument-generation");
+    const generation = await generateInstrumentWithResiliency(prompt);
+    let instrumentText = generation.result.response.text().trim();
 
     // Safety Cleanup: Strip out conversational intro phrases and markdown blocks if the AI hallucinates them
     instrumentText = instrumentText.replace(/```(md|markdown|html|text)?/gi, "").replace(/```/g, "").trim();
     instrumentText = instrumentText.replace(/^(Here is|Sure|Certainly|I have).*?\n/i, "").trim();
 
-    return NextResponse.json({ instrument: instrumentText }, { status: 200 });
+    const billing = await billGeminiOperation({
+      userId,
+      operation: "instrument-generation",
+      reservationId,
+      model: generation.model,
+      usageMetadata: generation.result.response.usageMetadata,
+    });
+    settled = true;
+    return NextResponse.json({ instrument: instrumentText, ...billing }, { status: 200 });
+
   } catch (error: any) {
     console.error("Error generating instrument:", error);
+    if (reservationId && userId && !settled) {
+      try {
+        await releaseGeminiOperation(userId, reservationId);
+      } catch (releaseError) {
+        console.error("Failed to release instrument-generation credits:", releaseError);
+      }
+    }
+    const billingError = getAiCreditError(error);
+    if (billingError) {
+      return NextResponse.json({
+        code: billingError.code,
+        error: billingError.message,
+        ...(billingError.packages && { packages: billingError.packages }),
+        ...billingError.details,
+      }, { status: billingError.status });
+    }
 
     // CATCH THE CUSTOM CASCADE FAILURE
     if (error.message === "ALL_MODELS_EXHAUSTED") {

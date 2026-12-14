@@ -1,5 +1,11 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { NextResponse } from "next/server";
+import {
+  billGeminiOperation,
+  getAiCreditError,
+  releaseGeminiOperation,
+  reserveGeminiOperation,
+} from "@/lib/ai-billing";
 import { getAuthenticatedUserId } from "@/lib/server-auth";
 import { getAdminDb } from "@/lib/firebase-admin";
 
@@ -26,7 +32,10 @@ const cascade = [
     for (let attempt = 1; attempt <= MAX_RETRIES_PER_MODEL; attempt++) {
       try {
         console.log(`[Data Analysis - Attempt ${attempt}] Sending request to ${currentModelName}...`);
-        return await model.generateContent(prompt);
+        return {
+          result: await model.generateContent(prompt),
+          model: currentModelName,
+        };
       } catch (error: any) {
         // Detect 503 Service Unavailable or High Demand errors
         const isTrafficError = 
@@ -55,8 +64,11 @@ const cascade = [
 }
 
 export async function POST(req: Request) {
+  let userId: string | null = null;
+  let reservationId: string | null = null;
+  let settled = false;
   try {
-    const userId = await getAuthenticatedUserId(req);
+    userId = await getAuthenticatedUserId(req);
     if (!userId) {
       return NextResponse.json({ error: "Sign in to generate a response summary." }, { status: 401 });
     }
@@ -106,17 +118,42 @@ export async function POST(req: Request) {
     `;
 
     // Process via our universal resiliency cascade
-    const result = await generateSummaryWithResiliency(prompt);
-    let summaryText = result.response.text().trim();
+    reservationId = await reserveGeminiOperation(userId, "questionnaire-response-summary");
+    const generation = await generateSummaryWithResiliency(prompt);
+    let summaryText = generation.result.response.text().trim();
 
     // 🚨 BULLETPROOF CLEANUP: Strip out accidental code blocks or conversational filler
     summaryText = summaryText.replace(/`{3}(md|markdown)?/gi, "").replace(/`{3}/g, "").trim();
     summaryText = summaryText.replace(/^(Here is|Sure|Certainly|I have analyzed).*?\n/i, "").trim();
 
-    return NextResponse.json({ success: true, summary: summaryText }, { status: 200 });
+    const billing = await billGeminiOperation({
+      userId,
+      operation: "questionnaire-response-summary",
+      reservationId,
+      model: generation.model,
+      usageMetadata: generation.result.response.usageMetadata,
+    });
+    settled = true;
+    return NextResponse.json({ success: true, summary: summaryText, ...billing }, { status: 200 });
 
   } catch (error: any) {
     console.error("Error generating AI summary:", error);
+    if (reservationId && userId && !settled) {
+      try {
+        await releaseGeminiOperation(userId, reservationId);
+      } catch (releaseError) {
+        console.error("Failed to release response-summary credits:", releaseError);
+      }
+    }
+    const billingError = getAiCreditError(error);
+    if (billingError) {
+      return NextResponse.json({
+        code: billingError.code,
+        error: billingError.message,
+        ...(billingError.packages && { packages: billingError.packages }),
+        ...billingError.details,
+      }, { status: billingError.status });
+    }
 
     // CATCH THE CUSTOM CASCADE FAILURE
     if (error.message === "ALL_MODELS_EXHAUSTED") {

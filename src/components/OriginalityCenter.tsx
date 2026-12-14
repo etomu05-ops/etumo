@@ -2,12 +2,10 @@
 
 import { useState, useEffect } from "react";
 import { auth, db } from "@/lib/firebase";
-import { collection, doc, getDoc, getDocs, query, setDoc, where } from "firebase/firestore";
+import { collection, getDocs, query, where } from "firebase/firestore";
 import Link from "next/link";
 import { onAuthStateChanged, User } from "firebase/auth";
 import LoadingGame from "./LoadingGame"; 
-import PaymentModal from "./PaymentModal";
-import type { PaymentProductId } from "@/lib/payment-products";
 
 interface TurnitinData {
   studentName: string;
@@ -39,9 +37,8 @@ export default function OriginalityCenter() {
   const [inputText, setInputText] = useState("");
   const [cleanedResults, setCleanedResults] = useState<string | null>(null);
 
-  const [usageCount, setUsageCount] = useState(0);
-  const [showSubscription, setShowSubscription] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState(false);
+  const [billingNotice, setBillingNotice] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -54,32 +51,7 @@ export default function OriginalityCenter() {
   const [remediatedFile, setRemediatedFile] = useState<RemediatedFile | null>(null);
   const [latestProjectId, setLatestProjectId] = useState<string | null>(null);
 
-  // 🚨 NEW: Universal Payment State
-  const [paymentState, setPaymentState] = useState<{
-    isActive: boolean;
-    productId: PaymentProductId;
-    description: string;
-    onSuccess: () => void;
-  }>({
-    isActive: false,
-    productId: "originality_text_100",
-    description: "",
-    onSuccess: () => {},
-  });
-
-  const FREE_LIMIT = 30; // 🚨 Aligned with your 30 Free limit criteria
-
   useEffect(() => {
-    const today = new Date().toDateString();
-    const loadLocalData = () => {
-      const localData = localStorage.getItem("etumo_usage");
-      if (localData) {
-        const { count, date } = JSON.parse(localData);
-        if (date === today) setUsageCount(count);
-        else setUsageCount(0);
-      }
-    };
-
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
       if (currentUser) {
@@ -109,22 +81,7 @@ export default function OriginalityCenter() {
         } catch (error) {
           console.error("Failed to find the latest research project:", error);
         }
-        try {
-          const userRef = doc(db, "users", currentUser.uid);
-          const userSnap = await getDoc(userRef);
-          if (userSnap.exists()) {
-            const data = userSnap.data();
-            if (data.lastUsageDate === today) {
-              setUsageCount(data.originalityUsageCount || 0);
-              localStorage.setItem("etumo_usage", JSON.stringify({ count: data.originalityUsageCount, date: today }));
-            } else {
-              setUsageCount(0);
-            }
-          } else loadLocalData();
-        } catch (error) {
-          loadLocalData();
-        }
-      } else loadLocalData();
+      }
     });
 
     return () => unsubscribe();
@@ -152,10 +109,6 @@ export default function OriginalityCenter() {
   };
 
   const handleFix = async (type: "academic_edit" | "citation_edit") => {
-    if (usageCount >= FREE_LIMIT) {
-      setShowSubscription(true);
-      return;
-    }
     if (!inputText.trim()) {
       alert("Please paste some text first.");
       return;
@@ -164,6 +117,7 @@ export default function OriginalityCenter() {
     setIsProcessing(true);
     setCleanedResults(null);
     setCopyFeedback(false);
+    setBillingNotice(null);
 
     try {
       if (!user) throw new Error("Please sign in to use academic text revision.");
@@ -179,20 +133,16 @@ export default function OriginalityCenter() {
 
       if (data.success && data.cleanedData && data.cleanedData.length > 0) {
         setCleanedResults(data.cleanedData[0].rewritten);
+        const unchanged = data.passagesUnchanged || 0;
+        setBillingNotice(
+          `Charged ${data.creditsCharged} credits for ${data.passagesRevised} revised passage(s).` +
+          (unchanged ? ` ${unchanged} passage(s) could not be revised and were left unchanged.` : "")
+        );
       } else {
         throw new Error("Failed to parse the AI response.");
       }
-
-      const newCount = usageCount + 1;
-      const today = new Date().toDateString();
-      setUsageCount(newCount);
-      localStorage.setItem("etumo_usage", JSON.stringify({ count: newCount, date: today }));
-
-      if (user) {
-        await setDoc(doc(db, "users", user.uid), { originalityUsageCount: newCount, lastUsageDate: today }, { merge: true });
-      }
     } catch (error) {
-      alert("Error processing text. Check your connection and try again.");
+      alert(error instanceof Error ? error.message : "Error processing text. Check your connection and try again.");
     } finally {
       setIsProcessing(false);
     }
@@ -214,6 +164,7 @@ export default function OriginalityCenter() {
 
     setIsParsing(true);
     setTurnitinData(null);
+    setBillingNotice(null);
 
     try {
       if (!user) throw new Error("Please sign in before analyzing a report.");
@@ -238,6 +189,7 @@ export default function OriginalityCenter() {
       };
 
       setTurnitinData(safeData);
+      setBillingNotice(`Charged ${data.creditsCharged} credits to analyze the report.`);
     } catch (error: any) {
       alert(error.message || "An error occurred while scanning the document.");
     } finally {
@@ -264,45 +216,11 @@ export default function OriginalityCenter() {
     setRemediatingType(null); 
   };
 
-  // 🚨 NEW: Payment Unlock Logic for Text Removals
-  const handleUnlockTextPackage = () => {
-    setPaymentState({
-      isActive: true,
-      productId: "originality_text_100",
-      description: "Unlock 100 Text Similarity/AI Removals",
-      onSuccess: async () => {
-        setPaymentState({ isActive: false, productId: "originality_text_100", description: "", onSuccess: () => {} });
-        setShowSubscription(false);
-        
-        // Push usageCount negative to grant exactly 100 new free attempts
-        const newUsageCount = FREE_LIMIT - 100;
-        setUsageCount(newUsageCount);
-        const today = new Date().toDateString();
-        localStorage.setItem("etumo_usage", JSON.stringify({ count: newUsageCount, date: today }));
-
-        if (user) {
-          await setDoc(doc(db, "users", user.uid), { originalityUsageCount: newUsageCount, lastUsageDate: today }, { merge: true });
-        }
-      }
-    });
-  };
-
-  // 🚨 NEW: Triggers the Payment Modal for the Document Engine
   const initiateDocumentRemediation = (type: "academic_edit" | "citation_edit") => {
     if (!selectedFile) return;
-
-    setPaymentState({
-      isActive: true,
-      productId: "document_remediation",
-      description: type === "academic_edit" ? "Full document academic revision" : "Full document citation-preserving revision",
-      onSuccess: () => {
-        setPaymentState({ isActive: false, productId: "document_remediation", description: "", onSuccess: () => {} });
-        executeDocumentRemediation(type);
-      }
-    });
+    void executeDocumentRemediation(type);
   };
 
-  // The actual processing function that runs AFTER successful payment
   const executeDocumentRemediation = async (type: "academic_edit" | "citation_edit") => {
     setRemediatingType(type);
 
@@ -321,6 +239,7 @@ export default function OriginalityCenter() {
       const aiData = await aiResponse.json();
 
       if (!aiResponse.ok || aiData.error) throw new Error(aiData.error || "Failed to remediate the document.");
+      setBillingNotice(`Charged ${aiData.creditsCharged} credits for the Gemini document revision.`);
 
       const compileResponse = await fetch("/api/compile-document", {
         method: "POST",
@@ -331,7 +250,10 @@ export default function OriginalityCenter() {
         }),
       });
 
-      if (!compileResponse.ok) throw new Error("Document compilation failed.");
+      if (!compileResponse.ok) {
+        const compileError = await compileResponse.json().catch(() => null);
+        throw new Error(compileError?.error || "Document compilation failed.");
+      }
 
       const blob = await compileResponse.blob();
       const url = window.URL.createObjectURL(blob);
@@ -349,6 +271,11 @@ export default function OriginalityCenter() {
 
   return (
     <div className="space-y-8">
+      {billingNotice && (
+        <p role="status" className="rounded-xl border border-green-200 bg-green-50 p-4 text-sm font-semibold text-green-800">
+          {billingNotice}
+        </p>
+      )}
       {latestProjectId && (
         <section className="flex flex-col gap-3 rounded-2xl border border-blue-200 bg-blue-50 p-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -364,16 +291,6 @@ export default function OriginalityCenter() {
             Open research editor
           </Link>
         </section>
-      )}
-
-      {/* Payment Gateway Overlay */}
-      {paymentState.isActive && (
-        <PaymentModal
-          productId={paymentState.productId}
-          description={paymentState.description}
-          onSuccess={paymentState.onSuccess}
-          onCancel={() => setPaymentState({ isActive: false, productId: "originality_text_100", description: "", onSuccess: () => {} })}
-        />
       )}
 
       {remediatingType && (
@@ -395,12 +312,12 @@ export default function OriginalityCenter() {
           </div>
 
           <h2 className="text-3xl font-black text-gray-900 tracking-tight mb-2">
-            {remediatedFile.downloaded ? "Download Successful" : "Remediation Complete"}
+            {remediatedFile.downloaded ? "Download Successful" : "Document revision complete"}
           </h2>
           <p className="text-gray-500 mb-8 max-w-md mx-auto">
             {remediatedFile.downloaded 
-              ? "Your clean Microsoft Word document has been saved to your device. You can safely close this page or download it again." 
-              : "Your completely rewritten document is securely held in your browser. Download it before leaving this page."}
+              ? "Your revised Microsoft Word document has been saved to your device. You can safely close this page or download it again."
+              : "Your revised Word document is securely held in your browser. Download it before leaving this page."}
           </p>
 
           <div className="bg-gray-50 border border-gray-200 p-4 rounded-lg inline-flex items-center gap-3 mb-10 text-left">
@@ -427,7 +344,7 @@ export default function OriginalityCenter() {
               onClick={handleResetWorkspace} 
               className="bg-gray-100 text-gray-700 px-8 py-4 uppercase text-xs font-bold tracking-widest hover:bg-gray-200 transition-colors"
             >
-              Remediate Another File
+              Review Another File
             </button>
           </div>
         </div>
@@ -436,14 +353,14 @@ export default function OriginalityCenter() {
         <div className={`space-y-8 ${remediatingType ? 'hidden' : 'block'}`}>
           <div className="border border-gray-300 bg-white p-6 shadow-sm">
             <div className="flex justify-between items-start mb-4">
-              <h2 className="text-xl font-bold tracking-tight text-gray-900">Text Remediation</h2>
-              <span className="text-xs font-bold uppercase tracking-widest bg-gray-100 px-3 py-1 text-gray-600">
-                {FREE_LIMIT - usageCount} Free Uses Left Today
-              </span>
+              <h2 className="text-xl font-bold tracking-tight text-gray-900">Academic text review</h2>
             </div>
+            <p className="mb-4 text-sm text-gray-600">
+              AI revisions use shared credits based on Gemini token usage. You will see the amount charged after the revision.
+            </p>
             <textarea
               className="w-full border border-gray-300 p-4 bg-gray-50 outline-none text-sm rounded-none focus:border-black resize-y min-h-[150px] mb-4"
-              placeholder="Paste flagged paragraphs from Turnitin or AI detectors here..."
+              placeholder="Paste a passage you want to improve for clarity while preserving its meaning and citations..."
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
             />
@@ -457,7 +374,7 @@ export default function OriginalityCenter() {
             </div>
             {cleanedResults && (
               <div className="bg-green-50 p-6 border border-green-200 mt-6 relative animate-in fade-in duration-300">
-                <h3 className="font-bold text-xs uppercase tracking-wider text-green-900 mb-2">Remediated Text</h3>
+                <h3 className="font-bold text-xs uppercase tracking-wider text-green-900 mb-2">Revised text</h3>
                 <p className="text-sm text-green-900 pr-8 whitespace-pre-wrap">{cleanedResults}</p>
                 <button onClick={handleCopy} className="absolute top-4 right-4 p-2 text-green-700 hover:text-green-900 hover:bg-green-100 transition-colors" title="Copy to clipboard">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -471,16 +388,16 @@ export default function OriginalityCenter() {
           </div>
 
           <div className="border border-gray-300 bg-gray-50 p-8 text-center shadow-sm relative">
-            <h3 className="font-bold text-lg text-gray-900 mb-2">Upload Turnitin Report</h3>
+            <h3 className="font-bold text-lg text-gray-900 mb-2">Review a Turnitin report</h3>
             <p className="text-sm text-gray-600 mb-6 max-w-md mx-auto">
-              Upload your raw Turnitin PDF. Our engine will instantly scan your metrics and isolate flagged content.
+              Upload a PDF to extract its reported metrics and flagged passages. This report analysis uses shared credits based on Gemini token usage.
             </p>
             <div className={`border-2 border-dashed ${selectedFile ? 'border-green-500 bg-green-50' : 'border-gray-400 bg-white'} p-8 mb-6 relative cursor-pointer hover:bg-gray-100 transition-colors`}>
               <input type="file" accept=".pdf" onChange={(e) => setSelectedFile(e.target.files?.[0] || null)} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
               <span className={`font-bold text-sm uppercase tracking-widest ${selectedFile ? 'text-green-700' : 'text-gray-700'}`}>
                 {selectedFile ? selectedFile.name : "Select Turnitin PDF File"}
               </span>
-              {!selectedFile && <p className="text-xs text-gray-400 mt-2">Attaching is free.</p>}
+              {!selectedFile && <p className="text-xs text-gray-400 mt-2">PDF report only</p>}
             </div>
             <button onClick={handleDocumentUpload} disabled={!selectedFile || isParsing} className="bg-black text-white px-8 py-3 text-xs font-bold uppercase tracking-widest hover:bg-gray-800 disabled:bg-gray-400 transition-colors rounded-none">
               {isParsing ? PARSING_MESSAGES[parsingMsgIndex] : "Analyze Document"}
@@ -531,37 +448,22 @@ export default function OriginalityCenter() {
 
                 <div className="bg-gray-50 border border-gray-200 p-4 mb-6">
                   <p className="text-sm text-gray-700 leading-relaxed font-medium">
-                    Review the report, preserve the original meaning and citations, and improve the academic clarity of flagged passages. Etomu does not guarantee detector scores.
+                    Review the report, preserve the original meaning and citations, and improve academic clarity. AI revision is billed in shared credits based on Gemini token usage; the final cost varies by document. A clean DOCX export may also use export credits.
                   </p>
                 </div>
 
                 <div className="flex flex-col gap-3">
-                  {/* 🚨 Updated to exactly 15,000 UGX based on pricing rule */}
                   <button onClick={() => initiateDocumentRemediation("citation_edit")} className="w-full bg-black text-white font-bold py-4 flex flex-col items-center justify-center uppercase text-sm tracking-wider hover:bg-gray-800 transition-colors rounded-none shadow-md">
-                    Academic similarity review (15,000 UGX)
+                    Citation-preserving revision
                   </button>
                   <button onClick={() => initiateDocumentRemediation("academic_edit")} className="w-full bg-[#d97706] text-white font-bold py-4 flex flex-col items-center justify-center uppercase text-sm tracking-wider hover:bg-[#b45309] transition-colors rounded-none shadow-md">
-                    Academic clarity revision (15,000 UGX)
+                    Academic clarity revision
                   </button>
                 </div>
               </div>
             </div>
           )}
 
-          {showSubscription && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-80 p-4 backdrop-blur-sm animate-in fade-in">
-              <div className="bg-white border border-gray-300 max-w-md w-full p-8 shadow-2xl text-center relative">
-                <button onClick={() => setShowSubscription(false)} className="absolute top-4 right-4 text-gray-400 hover:text-black font-bold p-2 transition-colors">✕</button>
-                <div className="w-16 h-16 bg-orange-100 border-2 border-[#d97706] rounded-full flex items-center justify-center mx-auto mb-4"><span className="text-[#d97706] text-2xl font-bold">!</span></div>
-                <h3 className="font-bold text-2xl tracking-tight text-gray-900 mb-2">Daily Limit Reached</h3>
-                <p className="text-sm text-gray-500 mb-8">You have used your 30 free text removals for today.</p>
-                {/* 🚨 Updated to 10,000 UGX based on pricing rule */}
-                <button onClick={handleUnlockTextPackage} className="w-full bg-[#d97706] text-white font-bold py-4 uppercase text-sm tracking-wider hover:bg-[#b45309] transition-colors rounded-none">
-                  Unlock 100 Removals (10,000 UGX)
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       )}
     </div>

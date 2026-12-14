@@ -11,14 +11,10 @@ import { CREDIT_PACKAGES, OPERATION_TARIFFS } from "@/lib/pricing";
 import type { PaymentProductId } from "@/lib/payment-products";
 
 const operationPrices = [
-  { name: "Guideline parsing", price: OPERATION_TARIFFS.guidelineParse },
-  { name: "Short section generation (under 800 words)", price: 8 },
-  { name: "Standard section generation (800–2,000 words)", price: 15 },
-  { name: "Long section generation (2,001–4,000 words)", price: 25 },
-  { name: "Supervisor revision (per section)", price: OPERATION_TARIFFS.supervisorRevisionPerSection },
-  { name: "Clean single-section DOCX export", price: OPERATION_TARIFFS.cleanSingleSectionExport },
-  { name: "Clean complete-document DOCX export", price: OPERATION_TARIFFS.cleanFullDocumentExport },
-  { name: "Watermarked draft export", price: OPERATION_TARIFFS.watermarkedDraftExport },
+  { name: "AI drafting, analysis, and revisions", price: "Token-based" },
+  { name: "Clean single-section DOCX export", price: `${OPERATION_TARIFFS.cleanSingleSectionExport} credits` },
+  { name: "Clean complete-document DOCX export", price: `${OPERATION_TARIFFS.cleanFullDocumentExport} credits` },
+  { name: "Watermarked draft export", price: "Free" },
 ];
 
 const packageBenefits: Record<string, string[]> = {
@@ -245,9 +241,9 @@ export default function PricingPage() {
         </section>
 
         <section>
-          <h2 className="mb-2 text-2xl font-black">What each credit operation costs</h2>
+          <h2 className="mb-2 text-2xl font-black">How AI credits are calculated</h2>
           <p className="mb-6 text-sm text-gray-600">
-            Etomu shows the exact cost and remaining balance before you confirm an operation.
+            AI operations are charged from Gemini&apos;s reported input, output, and thinking tokens. The provider cost is multiplied by 3.6 and converted to credits; the final amount varies with the model and work required. Some operations show a credit reservation before you start. The final charge and unused-credit return are recorded when the operation completes.
           </p>
           <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white">
             <table className="w-full text-left text-sm">
@@ -262,7 +258,7 @@ export default function PricingPage() {
                   <tr key={item.name}>
                     <td className="px-5 py-4">{item.name}</td>
                     <td className="px-5 py-4 text-right font-bold">
-                      {item.price === 0 ? "Free" : item.price}
+                      {item.price}
                     </td>
                   </tr>
                 ))}

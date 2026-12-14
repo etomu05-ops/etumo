@@ -1,5 +1,12 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { NextResponse } from "next/server";
+import {
+  billGeminiOperation,
+  getAiCreditError,
+  releaseGeminiOperation,
+  reserveGeminiOperation,
+} from "@/lib/ai-billing";
+import { combineGeminiUsageLogs, getGeminiUsageLog } from "@/lib/ai-usage";
 import { getAuthenticatedUserId } from "@/lib/server-auth";
 
 // Initialize AI without binding a specific model globally
@@ -30,7 +37,10 @@ const cascade = [
     for (let attempt = 1; attempt <= MAX_RETRIES_PER_MODEL; attempt++) {
       try {
         console.log(`[Chunk Rewrite - Attempt ${attempt}] Sending request to ${currentModelName} (Temp: ${temperature})...`);
-        return await model.generateContent(prompt);
+        return {
+          result: await model.generateContent(prompt),
+          model: currentModelName,
+        };
       } catch (error: any) {
         // Detect 503 Service Unavailable or High Demand errors
         const isTrafficError = 
@@ -59,8 +69,11 @@ const cascade = [
 }
 
 export async function POST(req: Request) {
+  let userId: string | null = null;
+  let reservationId: string | null = null;
+  let settled = false;
   try {
-    const userId = await getAuthenticatedUserId(req);
+    userId = await getAuthenticatedUserId(req);
     if (!userId) {
       return NextResponse.json({ error: "Sign in to use academic text revision." }, { status: 401 });
     }
@@ -82,6 +95,7 @@ export async function POST(req: Request) {
 
     const temperature = type === "academic_edit" ? 0.35 : 0.2;
 
+    reservationId = await reserveGeminiOperation(userId, "academic-text-revision");
     // We process the array of flagged strings concurrently to speed up the response
     const rewritePromises = flaggedTexts.map(async (text) => {
       try {
@@ -116,8 +130,8 @@ export async function POST(req: Request) {
         }
 
         // Process this specific chunk via our universal resiliency cascade
-        const result = await remediateChunkWithResiliency(prompt, temperature);
-        let rewrittenText = result.response.text().trim();
+        const generation = await remediateChunkWithResiliency(prompt, temperature);
+        let rewrittenText = generation.result.response.text().trim();
 
         // 🚨 SAFETY CLEANUP: Safely strips out markdown blocks using RegExp to prevent Vercel build errors
         rewrittenText = rewrittenText.replace(new RegExp("```(md|markdown|html|text)?", "gi"), "");
@@ -126,26 +140,60 @@ export async function POST(req: Request) {
 
         return {
           original: text,
-          rewritten: rewrittenText
+          rewritten: rewrittenText,
+          usage: getGeminiUsageLog(generation.model, generation.result.response.usageMetadata),
         };
       } catch (innerError) {
         console.error("Error rewriting a specific chunk, gracefully degrading:", innerError);
-        // Failsafe: If a single chunk completely exhausts the cascade, return the original text 
-        // instead of crashing the entire Promise.all array.
         return {
           original: text,
-          rewritten: text 
+          rewritten: text,
+          error: "This passage could not be revised and was left unchanged.",
         };
       }
     });
 
     // Wait for all concurrent rewrites to finish
     const cleanedResults = await Promise.all(rewritePromises);
+    const usageLogs = cleanedResults.flatMap((item) => item.usage ? [item.usage] : []);
+    if (usageLogs.length === 0) {
+      throw new Error("No text passages could be revised. Please retry.");
+    }
+    const billing = await billGeminiOperation({
+      userId,
+      operation: "academic-text-revision",
+      reservationId,
+      usage: combineGeminiUsageLogs(usageLogs),
+    });
+    settled = true;
 
-    return NextResponse.json({ success: true, cleanedData: cleanedResults }, { status: 200 });
+    const cleanedData = cleanedResults.map(({ usage, ...item }) => item);
+    return NextResponse.json({
+      success: true,
+      cleanedData,
+      passagesRevised: usageLogs.length,
+      passagesUnchanged: cleanedResults.length - usageLogs.length,
+      ...billing,
+    }, { status: 200 });
 
   } catch (error) {
     console.error("Error in remediation engine:", error);
+    if (reservationId && userId && !settled) {
+      try {
+        await releaseGeminiOperation(userId, reservationId);
+      } catch (releaseError) {
+        console.error("Failed to release academic-revision credits:", releaseError);
+      }
+    }
+    const billingError = getAiCreditError(error);
+    if (billingError) {
+      return NextResponse.json({
+        code: billingError.code,
+        error: billingError.message,
+        ...(billingError.packages && { packages: billingError.packages }),
+        ...billingError.details,
+      }, { status: billingError.status });
+    }
     return NextResponse.json(
       { error: "Failed to process the text rewriting pipeline." },
       { status: 500 }

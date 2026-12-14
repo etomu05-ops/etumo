@@ -286,13 +286,18 @@ export async function POST(req: Request) {
     if (!isRecord(analysis) || typeof analysis.overview !== "string") {
       throw new Error("The AI returned an incomplete analysis result.");
     }
-    const responsePayload = { analysisType, analysis };
+    const aiUsage = getGeminiUsageLog(modelName, result.response.usageMetadata);
+    const responsePayload = {
+      analysisType,
+      analysis,
+      creditsCharged: aiUsage.creditsCharged,
+    };
     await settleCredits(
       userId,
       reservationId,
       responsePayload,
       undefined,
-      getGeminiUsageLog(modelName, result.response.usageMetadata)
+      aiUsage
     );
     settled = true;
     return NextResponse.json({

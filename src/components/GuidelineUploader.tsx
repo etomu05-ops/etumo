@@ -3,7 +3,6 @@
 import React, { useState } from "react";
 import { auth } from "@/lib/firebase";
 import OperationConfirmModal, { OperationQuote } from "@/components/OperationConfirmModal";
-import { OPERATION_TARIFFS } from "@/lib/pricing";
 import { readApiResponse } from "@/lib/client-api";
 import { getFormattingSummary, getSafeFormattingRules } from "@/lib/guidelines-profile";
 
@@ -125,6 +124,7 @@ export default function GuidelineUploader({
   const [file, setFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [creditsCharged, setCreditsCharged] = useState<number | null>(null);
   const [profilePreview, setProfilePreview] = useState<GuidelinesProfilePreview | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [quote, setQuote] = useState<OperationQuote | null>(null);
@@ -189,7 +189,13 @@ export default function GuidelineUploader({
 
       const body: unknown = await res.json().catch(() => null);
       const data = typeof body === "object" && body !== null && !Array.isArray(body)
-        ? body as { code?: string; error?: string; success?: boolean; guidelinesProfile?: unknown }
+        ? body as {
+          code?: string;
+          error?: string;
+          success?: boolean;
+          guidelinesProfile?: unknown;
+          creditsCharged?: number;
+        }
         : null;
       if (data?.code === "TERMS_REQUIRED") {
         onTermsRequired();
@@ -204,6 +210,7 @@ export default function GuidelineUploader({
       if (data?.success && parsedProfile) {
         succeeded = true;
         setProfilePreview(parsedProfile);
+        setCreditsCharged(data.creditsCharged ?? null);
         setSuccess(true);
         setLoading(false);
       } else {
@@ -256,6 +263,11 @@ export default function GuidelineUploader({
             {profilePreview.formattingSummary}
             {profilePreview.citationStyle && ` Citation style: ${profilePreview.citationStyle}.`}
           </p>
+          {creditsCharged !== null && (
+            <p className="text-xs font-semibold text-gray-500">
+              Charged {creditsCharged} credits from Gemini token usage.
+            </p>
+          )}
           {profilePreview.complianceRules && profilePreview.complianceRules.length > 0 && (
             <div className="rounded-lg border border-blue-200 bg-blue-50 p-4">
               <h3 className="text-sm font-bold text-blue-900">Institutional compliance requirements</h3>
@@ -334,7 +346,7 @@ export default function GuidelineUploader({
                {loadingQuote ? "Checking Cost..." : "Extracting Rules..."}
              </>
           ) : (
-            `Apply Faculty Structure (${OPERATION_TARIFFS.guidelineParse} Credits)`
+            "Apply Faculty Structure"
           )}
         </button>
       </form>

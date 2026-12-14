@@ -1,3 +1,5 @@
+import { CREDIT_PACKAGES } from "@/lib/pricing";
+
 export interface AiUsageLogData {
   provider: "google-gemini";
   model: string;
@@ -6,10 +8,15 @@ export interface AiUsageLogData {
   thinkingTokens: number | null;
   totalTokens: number | null;
   estimatedCostUsd: number | null;
+  creditsCharged?: number;
   pricingVersion: string;
 }
 
-export const GEMINI_PRICING_VERSION = "gemini-api-standard-usd-v1";
+export const GEMINI_PRICING_VERSION = "gemini-api-standard-usd-v2";
+export const AI_USAGE_MARKUP_MULTIPLIER = 3.6;
+const DEFAULT_USD_TO_UGX_RATE = 3_700;
+const REFERENCE_CREDIT_UGX =
+  CREDIT_PACKAGES.research.priceUgx / CREDIT_PACKAGES.research.credits;
 
 const usdPerMillionTokens: Record<string, {
   input: number;
@@ -28,6 +35,24 @@ const usdPerMillionTokens: Record<string, {
 
 function readTokenCount(value: unknown): number | null {
   return Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : null;
+}
+
+export function getUsdToUgxRate(): number {
+  const raw = process.env.GEMINI_USD_TO_UGX_RATE;
+  const rate = raw === undefined ? DEFAULT_USD_TO_UGX_RATE : Number(raw);
+  if (!Number.isFinite(rate) || rate <= 0) {
+    throw new Error("GEMINI_USD_TO_UGX_RATE must be a positive number.");
+  }
+  return rate;
+}
+
+export function getCreditsForGeminiCost(estimatedCostUsd: number): number {
+  if (!Number.isFinite(estimatedCostUsd) || estimatedCostUsd < 0) {
+    throw new RangeError("Gemini cost must be a finite, non-negative amount.");
+  }
+  if (estimatedCostUsd === 0) return 0;
+  const ugxToCharge = estimatedCostUsd * AI_USAGE_MARKUP_MULTIPLIER * getUsdToUgxRate();
+  return Math.max(1, Math.ceil(ugxToCharge / REFERENCE_CREDIT_UGX));
 }
 
 function estimateCostUsd(
@@ -55,8 +80,20 @@ export function getGeminiUsageLog(model: string, usageMetadata: unknown): AiUsag
       : {};
   const promptTokens = readTokenCount(usage.promptTokenCount);
   const outputTokens = readTokenCount(usage.candidatesTokenCount);
-  const thinkingTokens = readTokenCount(usage.thoughtsTokenCount);
-  const totalTokens = readTokenCount(usage.totalTokenCount);
+  const thinkingTokens = readTokenCount(usage.thoughtsTokenCount) ?? 0;
+  const reportedTotalTokens = readTokenCount(usage.totalTokenCount);
+  const totalTokens = reportedTotalTokens ??
+    (promptTokens !== null && outputTokens !== null ? promptTokens + outputTokens + thinkingTokens : null);
+  const estimatedCostUsd = estimateCostUsd(model, promptTokens, outputTokens, thinkingTokens);
+  if (estimatedCostUsd === null) {
+    throw new Error(
+      `Cannot bill Gemini usage for model "${model}": the model pricing or provider token metadata is unavailable.`,
+    );
+  }
+  const creditsCharged = getCreditsForGeminiCost(estimatedCostUsd);
+  if (creditsCharged < 1) {
+    throw new Error("Cannot bill Gemini usage without a positive token-based credit charge.");
+  }
 
   return {
     provider: "google-gemini",
@@ -65,7 +102,35 @@ export function getGeminiUsageLog(model: string, usageMetadata: unknown): AiUsag
     outputTokens,
     thinkingTokens,
     totalTokens,
-    estimatedCostUsd: estimateCostUsd(model, promptTokens, outputTokens, thinkingTokens),
+    estimatedCostUsd,
+    creditsCharged,
+    pricingVersion: GEMINI_PRICING_VERSION,
+  };
+}
+
+export function combineGeminiUsageLogs(logs: AiUsageLogData[]): AiUsageLogData {
+  if (logs.length === 0) {
+    throw new Error("Cannot bill an AI operation without successful Gemini usage metadata.");
+  }
+  const estimatedCostUsd = logs.reduce((total, log) => total + (log.estimatedCostUsd ?? 0), 0);
+  const creditsCharged = getCreditsForGeminiCost(estimatedCostUsd);
+  if (creditsCharged < 1) {
+    throw new Error("Cannot bill Gemini usage without a positive token-based credit charge.");
+  }
+  const sumTokens = (key: "promptTokens" | "outputTokens" | "thinkingTokens" | "totalTokens") =>
+    logs.every((log) => log[key] !== null)
+      ? logs.reduce((total, log) => total + (log[key] ?? 0), 0)
+      : null;
+
+  return {
+    provider: "google-gemini",
+    model: Array.from(new Set(logs.map((log) => log.model))).join(","),
+    promptTokens: sumTokens("promptTokens"),
+    outputTokens: sumTokens("outputTokens"),
+    thinkingTokens: sumTokens("thinkingTokens"),
+    totalTokens: sumTokens("totalTokens"),
+    estimatedCostUsd: Number(estimatedCostUsd.toFixed(8)),
+    creditsCharged,
     pricingVersion: GEMINI_PRICING_VERSION,
   };
 }

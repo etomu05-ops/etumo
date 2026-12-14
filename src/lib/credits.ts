@@ -2,6 +2,7 @@ import {
   FieldValue,
   Timestamp,
   type DocumentData,
+  type DocumentSnapshot,
   type DocumentReference,
   type QueryDocumentSnapshot,
   type Transaction,
@@ -28,6 +29,7 @@ type CreditOperationType =
 export interface PromoAllocation {
   bucketId: string;
   credits: number;
+  expiresAtMillis?: number;
 }
 
 export interface CreditAllocation {
@@ -44,6 +46,8 @@ interface CreditReservation {
   idempotencyKey: string;
   status: "reserved" | "settled" | "released" | "refunded";
   allocations: CreditAllocation;
+  settledAmount?: number;
+  settledAllocations?: CreditAllocation;
   result?: unknown;
 }
 
@@ -327,7 +331,11 @@ export function allocateCreditBuckets(input: {
     for (const lot of lots) {
       if (remaining === 0) break;
       const credits = Math.min(remaining, lot.remainingCredits);
-      allocation.promoLots.push({ bucketId: lot.bucketId, credits });
+      allocation.promoLots.push({
+        bucketId: lot.bucketId,
+        credits,
+        ...(lot.expiresAtMillis !== undefined && { expiresAtMillis: lot.expiresAtMillis }),
+      });
       remaining -= credits;
     }
   };
@@ -350,6 +358,71 @@ function getAllocationPromoTotal(allocation: CreditAllocation): number {
   return allocation.promoLots.reduce((total, lot) => total + lot.credits, 0);
 }
 
+function getAllocationTotal(allocation: CreditAllocation): number {
+  return allocation.trialCredits + allocation.purchasedCredits + getAllocationPromoTotal(allocation);
+}
+
+export function splitCreditAllocation(
+  allocation: CreditAllocation,
+  chargedAmount: number,
+): { charged: CreditAllocation; returned: CreditAllocation } {
+  if (!Number.isSafeInteger(chargedAmount) || chargedAmount < 0 || chargedAmount > getAllocationTotal(allocation)) {
+    throw new CreditLedgerError("INVALID_AMOUNT", "The settled credit amount exceeds its reservation.");
+  }
+  let remaining = chargedAmount;
+  const charged: CreditAllocation = { trialCredits: 0, purchasedCredits: 0, promoLots: [] };
+  const expiringLots = allocation.promoLots
+    .filter((lot) => lot.expiresAtMillis !== undefined)
+    .sort((a, b) => a.expiresAtMillis! - b.expiresAtMillis!);
+  const nonExpiringLots = allocation.promoLots.filter((lot) => lot.expiresAtMillis === undefined);
+
+  const takeLots = (lots: PromoAllocation[]) => {
+    for (const lot of lots) {
+      if (remaining === 0) break;
+      const credits = Math.min(remaining, lot.credits);
+      if (credits > 0) charged.promoLots.push({ ...lot, credits });
+      remaining -= credits;
+    }
+  };
+  takeLots(expiringLots);
+  charged.trialCredits = Math.min(remaining, allocation.trialCredits);
+  remaining -= charged.trialCredits;
+  takeLots(nonExpiringLots);
+  charged.purchasedCredits = Math.min(remaining, allocation.purchasedCredits);
+  remaining -= charged.purchasedCredits;
+  if (remaining !== 0) {
+    throw new CreditLedgerError("INVALID_RESERVATION", "The reserved credit buckets do not cover the charge.");
+  }
+
+  const chargedPromoCredits = new Map(charged.promoLots.map((lot) => [lot.bucketId, lot.credits]));
+  const returned: CreditAllocation = {
+    trialCredits: allocation.trialCredits - charged.trialCredits,
+    purchasedCredits: allocation.purchasedCredits - charged.purchasedCredits,
+    promoLots: allocation.promoLots.flatMap((lot) => {
+      const credits = lot.credits - (chargedPromoCredits.get(lot.bucketId) || 0);
+      return credits > 0 ? [{ ...lot, credits }] : [];
+    }),
+  };
+  return { charged, returned };
+}
+
+function mergeCreditAllocations(first: CreditAllocation, second: CreditAllocation): CreditAllocation {
+  const promoLots = new Map<string, PromoAllocation>();
+  for (const lot of [...first.promoLots, ...second.promoLots]) {
+    const existing = promoLots.get(lot.bucketId);
+    promoLots.set(lot.bucketId, {
+      bucketId: lot.bucketId,
+      credits: (existing?.credits || 0) + lot.credits,
+      ...(lot.expiresAtMillis !== undefined && { expiresAtMillis: lot.expiresAtMillis }),
+    });
+  }
+  return {
+    trialCredits: first.trialCredits + second.trialCredits,
+    purchasedCredits: first.purchasedCredits + second.purchasedCredits,
+    promoLots: Array.from(promoLots.values()),
+  };
+}
+
 export async function getCreditBalance(userId: string): Promise<CreditBalances> {
   assertUserId(userId);
   const db = getAdminDb();
@@ -358,6 +431,9 @@ export async function getCreditBalance(userId: string): Promise<CreditBalances> 
 
   return db.runTransaction(async (transaction) => {
     const accountSnapshot = await transaction.get(userRef);
+    if (!accountSnapshot.exists) {
+      throw new CreditLedgerError("INVALID_ACCOUNT", "The credit account was not found.");
+    }
     const accountData = accountSnapshot.data();
     const accountState = await loadAccountState(transaction, userId, now, accountData);
     assertAccountBalanceConsistent(accountData);
@@ -830,9 +906,98 @@ export async function settleCredits(
       throw new CreditLedgerError("RESERVATION_CLOSED", "This credit reservation is no longer active.");
     }
 
+    const chargedAmount = aiUsage?.creditsCharged ?? reservation.data.amount;
+    assertPositiveInteger(chargedAmount, "Settled charge");
+    const chargedFromReservation = Math.min(chargedAmount, reservation.data.amount);
+    const split = splitCreditAllocation(reservation.data.allocations, chargedFromReservation);
+    const extraAmount = chargedAmount - chargedFromReservation;
+    let extraAllocation: CreditAllocation = { trialCredits: 0, purchasedCredits: 0, promoLots: [] };
+    let returnedAmount = 0;
+    let applyCreditAdjustment: (() => void) | undefined;
+
+    if (chargedAmount !== reservation.data.amount) {
+      const userRef = getUserRef(userId);
+      const accountSnapshot = await transaction.get(userRef);
+      const accountData = accountSnapshot.data();
+      assertAccountBalanceConsistent(accountData);
+      const accountState = await loadAccountState(transaction, userId, Date.now(), accountData);
+      if (extraAmount > 0) {
+        const allocation = allocateCreditBuckets({
+          amount: extraAmount,
+          trialCredits: accountState.balances.trialCredits,
+          purchasedCredits: accountState.balances.purchasedCredits,
+          promoLots: accountState.activePromoLots.map((lot) => ({
+            bucketId: lot.id,
+            remainingCredits: lot.remainingCredits,
+            expiresAtMillis: lot.expiresAtMillis,
+          })),
+        });
+        if (!allocation) {
+          throw new CreditLedgerError(
+            "INSUFFICIENT_CREDITS",
+            "The actual AI usage cost exceeds the available credit balance. Add credits and retry.",
+            {
+              requiredCredits: extraAmount,
+              availableCredits: accountState.balances.creditBalance,
+            }
+          );
+        }
+        extraAllocation = allocation;
+      }
+
+      const promoDeltas = new Map<string, number>();
+      for (const lot of split.returned.promoLots) {
+        promoDeltas.set(lot.bucketId, (promoDeltas.get(lot.bucketId) || 0) + lot.credits);
+      }
+      for (const lot of extraAllocation.promoLots) {
+        promoDeltas.set(lot.bucketId, (promoDeltas.get(lot.bucketId) || 0) - lot.credits);
+      }
+      const promoSnapshots = new Map<string, DocumentSnapshot>();
+      for (const bucketId of Array.from(promoDeltas.keys())) {
+        const snapshot = await transaction.get(userRef.collection("credit_buckets").doc(bucketId));
+        if (!snapshot.exists) {
+          throw new CreditLedgerError("INVALID_ACCOUNT", "A promotional credit bucket could not be found.");
+        }
+        promoSnapshots.set(bucketId, snapshot);
+      }
+
+      const returnedPromoCredits = getAllocationPromoTotal(split.returned);
+      const extraPromoCredits = getAllocationPromoTotal(extraAllocation);
+      returnedAmount = getAllocationTotal(split.returned);
+      applyCreditAdjustment = () => {
+        writeExpirations(transaction, userId, accountState);
+        for (const [bucketId, delta] of Array.from(promoDeltas.entries())) {
+          if (!delta) continue;
+          const snapshot = promoSnapshots.get(bucketId)!;
+          const remainingCredits = readCredits(snapshot.data().remainingCredits, `promo lot ${bucketId}`) + delta;
+          if (remainingCredits < 0) {
+            throw new CreditLedgerError("INVALID_ACCOUNT", "A promotional credit balance cannot become negative.");
+          }
+          transaction.update(snapshot.ref, {
+            remainingCredits,
+            status: remainingCredits === 0 ? "spent" : "active",
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
+        transaction.set(userRef, {
+          trialCredits: accountState.balances.trialCredits +
+            split.returned.trialCredits - extraAllocation.trialCredits,
+          promoCredits: accountState.balances.promoCredits + returnedPromoCredits - extraPromoCredits,
+          purchasedCredits: accountState.balances.purchasedCredits +
+            split.returned.purchasedCredits - extraAllocation.purchasedCredits,
+          creditBalance: accountState.balances.creditBalance + returnedAmount - extraAmount,
+          updatedAt: FieldValue.serverTimestamp(),
+        }, { merge: true });
+      };
+    }
+
+    const settledAllocations = mergeCreditAllocations(split.charged, extraAllocation);
     await commit?.(transaction);
+    applyCreditAdjustment?.();
     transaction.update(reservation.ref, {
       status: "settled",
+      settledAmount: chargedAmount,
+      settledAllocations,
       settledAt: FieldValue.serverTimestamp(),
       ...(result !== undefined && { result }),
     });
@@ -840,19 +1005,31 @@ export async function settleCredits(
       userId,
       type: "deduction" satisfies CreditOperationType,
       status: "completed",
-      amount: reservation.data.amount,
+      amount: chargedAmount,
       operation: reservation.data.operation,
       reservationId,
-      allocations: reservation.data.allocations,
+      allocations: settledAllocations,
       createdAt: FieldValue.serverTimestamp(),
     });
+    if (returnedAmount > 0) {
+      transaction.create(getRecordRef(`${reservationId}_unused`), {
+        userId,
+        type: "refund" satisfies CreditOperationType,
+        status: "completed",
+        amount: returnedAmount,
+        reservationId,
+        allocations: split.returned,
+        reason: "unused-ai-usage-reservation",
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    }
     if (aiUsage) {
       transaction.create(db.collection("ai_usage_logs").doc(reservationId), {
         userId,
         reservationId,
         operation: reservation.data.operation,
-        creditsCharged: reservation.data.amount,
         ...aiUsage,
+        creditsCharged: chargedAmount,
         createdAt: FieldValue.serverTimestamp(),
       });
     }

@@ -305,17 +305,19 @@ export async function POST(req: Request) {
 
     const { guidelines: parsedGuidelines, profile: guidelinesProfile } =
       parseGuidelines(JSON.parse(jsonText) as unknown, file.name);
+    const aiUsage = getGeminiUsageLog(modelName, result.response.usageMetadata);
     const responsePayload = {
       success: true,
       guidelines: parsedGuidelines,
       guidelinesProfile,
+      creditsCharged: aiUsage.creditsCharged,
     };
     await settleCredits(userId, reservationId, responsePayload, (transaction) => {
       transaction.update(projectRef, {
         guidelines: parsedGuidelines,
         guidelinesProfile,
       });
-    }, getGeminiUsageLog(modelName, result.response.usageMetadata));
+    }, aiUsage);
     settled = true;
     return NextResponse.json({
       ...responsePayload,

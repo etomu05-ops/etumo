@@ -41,6 +41,82 @@ test("credit tariffs accept documented boundaries and reject over-limit operatio
   assert.throws(() => pricing.getSynthesisMatrixCost(1), RangeError);
 });
 
+test("Gemini token usage is converted to credits with model-specific pricing and markup", () => {
+  const usage = loadTypeScriptModule("src/lib/ai-usage.ts", {
+    "@/lib/pricing": {
+      CREDIT_PACKAGES: { research: { priceUgx: 55_000, credits: 2_000 } },
+    },
+  });
+  const flash = usage.getGeminiUsageLog("gemini-2.5-flash", {
+    promptTokenCount: 1_000,
+    candidatesTokenCount: 1_000,
+    totalTokenCount: 2_000,
+  });
+  const pro = usage.getGeminiUsageLog("gemini-2.5-pro", {
+    promptTokenCount: 1_000,
+    candidatesTokenCount: 1_000,
+    thoughtsTokenCount: 500,
+    totalTokenCount: 2_500,
+  });
+
+  assert.equal(flash.estimatedCostUsd, 0.0028);
+  assert.equal(flash.creditsCharged, 2);
+  assert.equal(pro.estimatedCostUsd, 0.01625);
+  assert.equal(pro.creditsCharged, 8);
+  assert.throws(
+    () => usage.getGeminiUsageLog("gemini-unknown", { promptTokenCount: 1, candidatesTokenCount: 1 }),
+    /model pricing or provider token metadata is unavailable/
+  );
+  assert.throws(
+    () => usage.getGeminiUsageLog("gemini-2.5-flash", {}),
+    /model pricing or provider token metadata is unavailable/
+  );
+});
+
+test("Gemini credit conversion validates its configured exchange rate", () => {
+  const previousRate = process.env.GEMINI_USD_TO_UGX_RATE;
+  const usage = loadTypeScriptModule("src/lib/ai-usage.ts", {
+    "@/lib/pricing": {
+      CREDIT_PACKAGES: { research: { priceUgx: 55_000, credits: 2_000 } },
+    },
+  });
+  try {
+    process.env.GEMINI_USD_TO_UGX_RATE = "4000";
+    assert.equal(usage.getCreditsForGeminiCost(1), 524);
+    process.env.GEMINI_USD_TO_UGX_RATE = "invalid";
+    assert.throws(() => usage.getCreditsForGeminiCost(1), /must be a positive number/);
+  } finally {
+    if (previousRate === undefined) delete process.env.GEMINI_USD_TO_UGX_RATE;
+    else process.env.GEMINI_USD_TO_UGX_RATE = previousRate;
+  }
+});
+
+test("Gemini usage logs combine token cost before rounding the operation charge", () => {
+  const usage = loadTypeScriptModule("src/lib/ai-usage.ts", {
+    "@/lib/pricing": {
+      CREDIT_PACKAGES: { research: { priceUgx: 55_000, credits: 2_000 } },
+    },
+  });
+  const log = usage.combineGeminiUsageLogs([
+    usage.getGeminiUsageLog("gemini-2.5-flash", {
+      promptTokenCount: 1_000,
+      candidatesTokenCount: 1_000,
+      totalTokenCount: 2_000,
+    }),
+    usage.getGeminiUsageLog("gemini-2.5-flash", {
+      promptTokenCount: 1_000,
+      candidatesTokenCount: 1_000,
+      totalTokenCount: 2_000,
+    }),
+  ]);
+
+  assert.equal(log.estimatedCostUsd, 0.0056);
+  assert.equal(log.creditsCharged, 3);
+  assert.equal(log.promptTokens, 2_000);
+  assert.equal(log.outputTokens, 2_000);
+  assert.throws(() => usage.combineGeminiUsageLogs([]), /without successful Gemini usage metadata/);
+});
+
 test("API responses turn empty error bodies into actionable messages", async () => {
   const { readApiResponse } = loadTypeScriptModule("src/lib/client-api.ts");
 
@@ -210,8 +286,8 @@ test("credit allocation spends earliest-expiring promo, trial, remaining promo, 
       trialCredits: 5,
       purchasedCredits: 2,
       promoLots: [
-        { bucketId: "soon", credits: 10 },
-        { bucketId: "later", credits: 20 },
+        { bucketId: "soon", credits: 10, expiresAtMillis: 100 },
+        { bucketId: "later", credits: 20, expiresAtMillis: 200 },
         { bucketId: "non-expiring", credits: 3 },
       ],
     }
@@ -225,6 +301,40 @@ test("credit allocation spends earliest-expiring promo, trial, remaining promo, 
     }),
     null
   );
+});
+
+test("partial credit settlements return unused buckets and reject charges above the reservation", () => {
+  const credits = loadTypeScriptModule("src/lib/credits.ts", {
+    "firebase-admin": {},
+    "@/lib/firebase-admin": { getAdminDb: () => { throw new Error("Not used by this test."); } },
+    "@/lib/phone-verification": { getPhoneClaimDocumentId: () => "test-claim" },
+    "@/lib/terms": { CURRENT_TERMS_VERSION: "test" },
+  });
+  const allocation = {
+    trialCredits: 3,
+    purchasedCredits: 10,
+    promoLots: [
+      { bucketId: "expiring", credits: 5, expiresAtMillis: 100 },
+      { bucketId: "non-expiring", credits: 7 },
+    ],
+  };
+
+  assert.deepEqual(credits.splitCreditAllocation(allocation, 12), {
+    charged: {
+      trialCredits: 3,
+      purchasedCredits: 0,
+      promoLots: [
+        { bucketId: "expiring", credits: 5, expiresAtMillis: 100 },
+        { bucketId: "non-expiring", credits: 4 },
+      ],
+    },
+    returned: {
+      trialCredits: 0,
+      purchasedCredits: 10,
+      promoLots: [{ bucketId: "non-expiring", credits: 3 }],
+    },
+  });
+  assert.throws(() => credits.splitCreditAllocation(allocation, 26), /exceeds its reservation/);
 });
 
 test("legacy text conversion preserves headings, lists, and Markdown tables as editor nodes", () => {

@@ -1,5 +1,11 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { NextResponse } from "next/server";
+import {
+  billGeminiOperation,
+  getAiCreditError,
+  releaseGeminiOperation,
+  reserveGeminiOperation,
+} from "@/lib/ai-billing";
 import { getAuthenticatedUserId } from "@/lib/server-auth";
 
 // Initialize Gemini using the server-side key
@@ -25,7 +31,10 @@ async function extractHighlightsWithResiliency(promptParts: any[]) {
     for (let attempt = 1; attempt <= MAX_RETRIES_PER_MODEL; attempt++) {
       try {
         console.log(`[Visual OCR - Attempt ${attempt}] Sending request to ${currentModelName}...`);
-        return await model.generateContent(promptParts);
+        return {
+          result: await model.generateContent(promptParts),
+          model: currentModelName,
+        };
       } catch (error: any) {
         // Detect 503 Service Unavailable, High Demand, or 429 Rate Limit errors
         const isTrafficError = 
@@ -55,8 +64,11 @@ async function extractHighlightsWithResiliency(promptParts: any[]) {
 }
 
 export async function POST(req: Request) {
+  let userId: string | null = null;
+  let reservationId: string | null = null;
+  let settled = false;
   try {
-    const userId = await getAuthenticatedUserId(req);
+    userId = await getAuthenticatedUserId(req);
     if (!userId) return NextResponse.json({ error: "Sign in to analyze a Turnitin report." }, { status: 401 });
     // 1. Grab the uploaded PDF from the form data
     const formData = await req.formData();
@@ -101,8 +113,9 @@ export async function POST(req: Request) {
     ];
 
     // 4. Fire the multi-modal request through the resiliency engine
-    const result = await extractHighlightsWithResiliency(promptParts);
-    let responseText = result.response.text().trim();
+    reservationId = await reserveGeminiOperation(userId, "highlight-extraction");
+    const generation = await extractHighlightsWithResiliency(promptParts);
+    let responseText = generation.result.response.text().trim();
 
     // 5. BULLETPROOF CLEANUP: Strip out accidental markdown or conversational filler
     responseText = responseText.replace(/`{3}(json)?/gi, "").replace(/`{3}/g, "").trim();
@@ -128,10 +141,34 @@ export async function POST(req: Request) {
     }
 
     // Return the clean data to the frontend
-    return NextResponse.json({ success: true, data: extractedHighlights }, { status: 200 });
+    const billing = await billGeminiOperation({
+      userId,
+      operation: "highlight-extraction",
+      reservationId,
+      model: generation.model,
+      usageMetadata: generation.result.response.usageMetadata,
+    });
+    settled = true;
+    return NextResponse.json({ success: true, data: extractedHighlights, ...billing }, { status: 200 });
 
   } catch (error: any) {
     console.error("Error processing Turnitin report:", error);
+    if (reservationId && userId && !settled) {
+      try {
+        await releaseGeminiOperation(userId, reservationId);
+      } catch (releaseError) {
+        console.error("Failed to release highlight-extraction credits:", releaseError);
+      }
+    }
+    const billingError = getAiCreditError(error);
+    if (billingError) {
+      return NextResponse.json({
+        code: billingError.code,
+        error: billingError.message,
+        ...(billingError.packages && { packages: billingError.packages }),
+        ...billingError.details,
+      }, { status: billingError.status });
+    }
 
     // CATCH THE CUSTOM CASCADE FAILURE
     if (error.message === "ALL_MODELS_EXHAUSTED") {

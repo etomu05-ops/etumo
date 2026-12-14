@@ -110,6 +110,7 @@ function WorkspaceContent() {
   const [creditBalance, setCreditBalance] = useState<number | null>(null);
   const [creditBalanceLoading, setCreditBalanceLoading] = useState(true);
   const [creditBalanceError, setCreditBalanceError] = useState<string | null>(null);
+  const [billingNotice, setBillingNotice] = useState<string | null>(null);
   const [phoneVerified, setPhoneVerified] = useState<boolean | null>(null);
   const [smsVerificationOpen, setSmsVerificationOpen] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState<boolean | null>(null);
@@ -411,6 +412,9 @@ function WorkspaceContent() {
         Number.isSafeInteger(data.creditBalance) && data.creditBalance >= 0) {
         setCreditBalance(data.creditBalance);
       }
+      if (Number.isSafeInteger(data.creditsCharged)) {
+        setBillingNotice(`Charged ${data.creditsCharged} credits from Gemini token usage.`);
+      }
       if (typeof data.chapterContent === "string" && data.chapterContent) {
         const cleanContent = data.chapterContent.replace(/\*/g, "");
 
@@ -623,6 +627,9 @@ function WorkspaceContent() {
       if (typeof data.creditBalance === "number" &&
         Number.isSafeInteger(data.creditBalance) && data.creditBalance >= 0) {
         setCreditBalance(data.creditBalance);
+      }
+      if (Number.isSafeInteger(data.creditsCharged)) {
+        setBillingNotice(`Charged ${data.creditsCharged} credits from Gemini token usage.`);
       }
 
       if (typeof data.updatedContent === "string" && data.updatedContent) {
@@ -891,6 +898,11 @@ function WorkspaceContent() {
               : `${creditBalance} credits`}
           </span>
         </div>
+        {billingNotice && (
+          <p role="status" className="mb-4 rounded-lg border border-green-200 bg-green-50 p-3 text-sm font-semibold text-green-800">
+            {billingNotice}
+          </p>
+        )}
         {creditBalanceError && (
           <p role="alert" className="mb-3 flex items-center gap-2 text-sm text-red-700">
               <span><strong>Credit balance unavailable.</strong> Saving, editing, previewing, and free exports still work.</span>
@@ -1139,7 +1151,7 @@ function WorkspaceContent() {
                         ? "Drafting..."
                         : generationCost === null
                           ? "No valid target word count"
-                          : `Generate (${generationCost} Credits)`}
+                          : "Generate · usage-based credits"}
                     </button>
                   )}
                 </div>
@@ -1320,7 +1332,7 @@ function WorkspaceContent() {
                           >
                             {applyingCorrection 
                               ? "Rewriting Chapter..." 
-                              : `Apply Corrections (${OPERATION_TARIFFS.supervisorRevisionPerSection} Credits)`}
+                              : "Apply Corrections · usage-based credits"}
                           </button>
                           <button onClick={() => setShowFeedbackPanel(false)} className="w-full sm:w-auto bg-red-50 text-red-600 border border-red-200 px-6 py-3 text-xs font-bold uppercase tracking-widest hover:bg-red-100 transition-colors rounded-lg shadow-sm">
                             Cancel

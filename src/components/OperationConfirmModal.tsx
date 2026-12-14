@@ -26,6 +26,13 @@ export default function OperationConfirmModal({
 }: OperationConfirmModalProps) {
   if (!quote) return null;
   const insufficient = quote.currentBalance < quote.requiredCredits;
+  const tokenBilled = [
+    "generate-section",
+    "supervisor-revision",
+    "guideline-parse",
+    "highlight-edit",
+    "document-analysis",
+  ].includes(quote.operation);
 
   return (
     <div
@@ -41,7 +48,7 @@ export default function OperationConfirmModal({
         <p className="mt-3 text-sm font-semibold text-gray-800">{quote.action}</p>
         <dl className="mt-4 space-y-2 rounded-xl bg-gray-50 p-4 text-sm">
           <div className="flex justify-between gap-4">
-            <dt className="text-gray-500">Operation cost</dt>
+            <dt className="text-gray-500">{tokenBilled ? "Credits reserved" : "Operation cost"}</dt>
             <dd className="font-bold text-gray-900">{quote.requiredCredits} credits</dd>
           </div>
           <div className="flex justify-between gap-4">
@@ -56,7 +63,9 @@ export default function OperationConfirmModal({
           )}
         </dl>
         <p className="mt-4 text-xs leading-relaxed text-gray-500">
-          Review and verify all generated material and citations. Credits are charged only if the operation succeeds.
+          {tokenBilled
+            ? "Final AI charges use Gemini tokens consumed, multiplied by 3.6 and converted to credits. The final charge may differ from this reservation; unused reserved credits are returned."
+            : "Review and verify all generated material and citations. Credits are charged only if the operation succeeds."}
         </p>
         {insufficient && (
           <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">

@@ -67,7 +67,11 @@ export default function DocumentAnalysisPanel({
   const [loadingDocuments, setLoadingDocuments] = useState(true);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [analysis, setAnalysis] = useState<{ type: AnalysisType; result: Record<string, unknown> } | null>(null);
+  const [analysis, setAnalysis] = useState<{
+    type: AnalysisType;
+    result: Record<string, unknown>;
+    creditsCharged: number;
+  } | null>(null);
   const [insertSection, setInsertSection] = useState("");
   const [quote, setQuote] = useState<OperationQuote | null>(null);
   const [pendingDocumentIds, setPendingDocumentIds] = useState<string[]>([]);
@@ -249,6 +253,7 @@ export default function DocumentAnalysisPanel({
         creditBalance?: number;
         analysisType: AnalysisType;
         analysis: Record<string, unknown>;
+        creditsCharged: number;
         }
         : null;
       if (data?.code === "TERMS_REQUIRED") {
@@ -262,7 +267,11 @@ export default function DocumentAnalysisPanel({
       }
       if (!data) throw new Error("The document analysis response was invalid. Please try again.");
       if (Number.isSafeInteger(data.creditBalance)) onBalanceChanged(data.creditBalance);
-      setAnalysis({ type: data.analysisType, result: data.analysis });
+      setAnalysis({
+        type: data.analysisType,
+        result: data.analysis,
+        creditsCharged: data.creditsCharged,
+      });
       setQuote(null);
       setInsertSection(sections.find((section) => section.key !== "guidelines")?.key || "");
     } catch (analysisError) {
@@ -390,7 +399,10 @@ export default function DocumentAnalysisPanel({
       {analysis && (
         <div className="mt-6 border-t border-gray-200 pt-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <h3 className="font-bold text-gray-900">Analysis result · review before use</h3>
+            <div>
+              <h3 className="font-bold text-gray-900">Analysis result · review before use</h3>
+              <p className="mt-1 text-xs text-gray-500">Charged {analysis.creditsCharged} credits from Gemini token usage.</p>
+            </div>
             <div className="flex flex-wrap gap-2">
               <select
                 value={insertSection}

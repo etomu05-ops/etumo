@@ -149,13 +149,17 @@ ${selectedText}
       throw new Error("The AI did not return a valid replacement.");
     }
 
-    const responsePayload = { replacement };
+    const aiUsage = getGeminiUsageLog(modelName, result.response.usageMetadata);
+    const responsePayload = {
+      replacement,
+      creditsCharged: aiUsage.creditsCharged,
+    };
     await settleCredits(
       userId,
       reservationId,
       responsePayload,
       undefined,
-      getGeminiUsageLog(modelName, result.response.usageMetadata)
+      aiUsage
     );
     settled = true;
     return NextResponse.json({

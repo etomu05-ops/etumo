@@ -36,6 +36,7 @@ export default function AnalyticsDashboard({ params }: { params: { id: string } 
   // 🚨 NEW STATE FOR AI SUMMARY
   const [aiSummary, setAiSummary] = useState<string | null>(null);
   const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
+  const [summaryCreditsCharged, setSummaryCreditsCharged] = useState<number | null>(null);
 
   // Authenticate user
   useEffect(() => {
@@ -142,6 +143,7 @@ export default function AnalyticsDashboard({ params }: { params: { id: string } 
     if (!instrument || responses.length === 0) return;
     setIsGeneratingSummary(true);
     setAiSummary(null);
+    setSummaryCreditsCharged(null);
 
     try {
       const idToken = await user?.getIdToken();
@@ -160,6 +162,7 @@ export default function AnalyticsDashboard({ params }: { params: { id: string } 
       if (!res.ok) throw new Error(data.error);
 
       setAiSummary(data.summary);
+      setSummaryCreditsCharged(data.creditsCharged);
     } catch (err: any) {
       alert(err.message || "Failed to generate AI insights.");
     } finally {
@@ -351,7 +354,7 @@ export default function AnalyticsDashboard({ params }: { params: { id: string } 
                         </div>
                         <h3 className="text-xl font-bold text-gray-900 mb-2">Automate Chapter 4</h3>
                         <p className="text-gray-500 max-w-md mx-auto mb-8 text-sm">
-                          Let the Etomu Engine analyze your {responses.length} responses. It will identify trends, percentages, and write a structured draft of your Data Presentation chapter.
+                          Let Etomu analyze your {responses.length} responses. It will identify trends and percentages. Credit use varies with Gemini token usage and is shown after completion.
                         </p>
                         <button 
                           onClick={handleGenerateSummary}
@@ -372,6 +375,11 @@ export default function AnalyticsDashboard({ params }: { params: { id: string } 
 
                     {aiSummary && (
                       <div className="bg-white border border-gray-200 rounded-2xl shadow-sm p-6 sm:p-10 relative">
+                        {summaryCreditsCharged !== null && (
+                          <p className="mb-4 text-xs font-semibold text-gray-500">
+                            Charged {summaryCreditsCharged} credits based on Gemini token usage.
+                          </p>
+                        )}
                         <button 
                           onClick={() => {
                             navigator.clipboard.writeText(aiSummary);

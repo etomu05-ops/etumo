@@ -229,14 +229,18 @@ export async function POST(req: Request) {
     generatedText = generatedText.replace(/\*/g, ""); 
 
     // 7. Auto-Save back to Firestore & Update Progress
-    const responsePayload = { chapterContent: generatedText };
+    const aiUsage = getGeminiUsageLog(modelName, result.response.usageMetadata);
+    const responsePayload = {
+      chapterContent: generatedText,
+      creditsCharged: aiUsage.creditsCharged,
+    };
     await settleCredits(userId, reservationId, responsePayload, (transaction) => {
       transaction.update(projectRef, {
         [`content.${chapterKey}`]: generatedText,
         progress: FieldValue.increment(5),
         updatedAt: FieldValue.serverTimestamp(),
       });
-    }, getGeminiUsageLog(modelName, result.response.usageMetadata));
+    }, aiUsage);
     settled = true;
     return NextResponse.json({
       ...responsePayload,

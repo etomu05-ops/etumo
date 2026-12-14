@@ -35,18 +35,6 @@ export const PAYMENT_PRODUCTS = {
     credits: 0,
     kind: "service",
   },
-  originality_text_100: {
-    name: "100 text-processing requests",
-    amountUgx: 10_000,
-    credits: 0,
-    kind: "service",
-  },
-  document_remediation: {
-    name: "Document processing",
-    amountUgx: 15_000,
-    credits: 0,
-    kind: "service",
-  },
 } as const;
 
 export type PaymentProductId = keyof typeof PAYMENT_PRODUCTS;
