@@ -107,6 +107,11 @@ function WorkspaceContent() {
   const [isExporting, setIsExporting] = useState(false);
   const [topUpDialogOpen, setTopUpDialogOpen] = useState(false);
   const [topUpProductId, setTopUpProductId] = useState<PaymentProductId | null>(null);
+  const [insufficientCreditsPopup, setInsufficientCreditsPopup] = useState<{
+    requiredCredits: number;
+    availableCredits: number;
+    sectionLabel?: string;
+  } | null>(null);
 
   const refreshCreditBalance = useCallback(async (isActive: () => boolean = () => true) => {
     if (!auth.currentUser) {
@@ -382,9 +387,20 @@ function WorkspaceContent() {
           }
         }
         if (res.status === 402) {
-          throw new Error(
-            `${typeof data.error === "string" ? data.error : "Not enough credits."} Required: ${data.requiredCredits ?? "?"} credits. Available: ${data.availableCredits ?? "?"}.`
-          );
+          const availableCredits = typeof data.availableCredits === "number" && Number.isFinite(data.availableCredits)
+            ? data.availableCredits
+            : (creditBalance ?? 0);
+          const requiredCredits = typeof data.requiredCredits === "number" && Number.isFinite(data.requiredCredits)
+            ? data.requiredCredits
+            : 0;
+          setCreditBalance(availableCredits);
+          const matchedSection = workspaceStructure.find((item) => item.key === chapterKey);
+          setInsufficientCreditsPopup({
+            requiredCredits,
+            availableCredits,
+            sectionLabel: matchedSection?.label,
+          });
+          return;
         }
         throw new Error(
           typeof data.error === "string"
@@ -815,6 +831,82 @@ function WorkspaceContent() {
           </div>
         </div>
       )}
+      {insufficientCreditsPopup && (
+        <div
+          className="fixed inset-0 z-[310] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="insufficient-credits-title"
+        >
+          <div className="w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl border border-amber-100 animate-in zoom-in-95 duration-200">
+            <div className="bg-gradient-to-br from-amber-500 via-orange-500 to-amber-600 px-6 py-6 text-white">
+              <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm">
+                <svg className="h-6 w-6 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 7v5l3 2" />
+                </svg>
+              </div>
+              <h2 id="insufficient-credits-title" className="text-xl font-black tracking-tight">
+                Top up to keep drafting
+              </h2>
+              <p className="mt-1 text-sm text-amber-50">
+                {insufficientCreditsPopup.sectionLabel
+                  ? `You're a few credits short to draft "${insufficientCreditsPopup.sectionLabel}".`
+                  : "You're a few credits short to draft this section."}
+              </p>
+            </div>
+
+            <div className="px-6 py-5">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4 text-center">
+                  <span className="block text-[11px] font-bold uppercase tracking-wider text-gray-500">Your balance</span>
+                  <span className="mt-1 block text-2xl font-black text-gray-900 tabular-nums">
+                    {insufficientCreditsPopup.availableCredits.toLocaleString()}
+                  </span>
+                  <span className="text-xs font-medium text-gray-500">credits left</span>
+                </div>
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-center">
+                  <span className="block text-[11px] font-bold uppercase tracking-wider text-amber-700">Required</span>
+                  <span className="mt-1 block text-2xl font-black text-amber-900 tabular-nums">
+                    {insufficientCreditsPopup.requiredCredits.toLocaleString()}
+                  </span>
+                  <span className="text-xs font-medium text-amber-700">credits needed</span>
+                </div>
+              </div>
+
+              {insufficientCreditsPopup.requiredCredits > insufficientCreditsPopup.availableCredits && (
+                <p className="mt-3 text-center text-xs font-semibold text-amber-800">
+                  Just {(insufficientCreditsPopup.requiredCredits - insufficientCreditsPopup.availableCredits).toLocaleString()} more credits needed — unused reserved credits are returned automatically.
+                </p>
+              )}
+
+              <p className="mt-4 text-center text-xs leading-relaxed text-gray-600">
+                Add a one-time Mobile Money credit pack in seconds with zero subscription. Your saved chapters stay safe and free to view and edit.
+              </p>
+
+              <div className="mt-6 flex flex-col gap-2.5 sm:flex-row">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInsufficientCreditsPopup(null);
+                    setTopUpDialogOpen(true);
+                  }}
+                  className="flex-1 rounded-xl bg-[#d97706] px-5 py-3 text-sm font-black text-white shadow-md transition-colors hover:bg-[#b45309]"
+                >
+                  Purchase credits
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInsufficientCreditsPopup(null)}
+                  className="rounded-xl border border-gray-300 bg-white px-5 py-3 text-sm font-bold text-gray-700 transition-colors hover:bg-gray-50"
+                >
+                  Okay
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       {topUpProductId && (
         <PaymentModal
           productId={topUpProductId}
@@ -961,84 +1053,144 @@ function WorkspaceContent() {
         </div>
       </div>
 
-      <section className="mb-8 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6">
-        <div>
-          <h2 className="text-xl font-black text-gray-900">Set up this research project</h2>
-          <p className="mt-1 text-sm text-gray-600">
-            Choose the setup that matches what you have. Guidelines create the chapter plan; research documents are optional.
-          </p>
-        </div>
-        <div className="mt-4 grid gap-3 md:grid-cols-2">
-          <button
-            type="button"
-            aria-pressed={setupOption === "guidelines"}
-            onClick={() => setSetupOption(setupOption === "guidelines" ? null : "guidelines")}
-            className={`rounded-xl border p-4 text-left transition-colors ${
-              setupOption === "guidelines"
-                ? "border-amber-500 bg-amber-50 ring-1 ring-amber-500"
-                : "border-gray-200 hover:border-amber-400 hover:bg-amber-50/50"
-            }`}
-          >
-            <span className="block text-xs font-bold uppercase tracking-wider text-amber-700">Option 1 · Recommended</span>
-            <span className="mt-1 block font-bold text-gray-900">Add your university guidelines</span>
-            <span className="mt-1 block text-sm text-gray-600">
-              Upload your faculty manual so Etomu can build the right chapter plan and formatting.
-            </span>
-            {isGuidelinesUploaded && (
-              <span className="mt-2 block text-xs font-bold text-green-700">Guidelines already set up</span>
-            )}
-          </button>
-          <button
-            type="button"
-            aria-pressed={setupOption === "documents"}
-            onClick={() => setSetupOption(setupOption === "documents" ? null : "documents")}
-            className={`rounded-xl border p-4 text-left transition-colors ${
-              setupOption === "documents"
-                ? "border-blue-500 bg-blue-50 ring-1 ring-blue-500"
-                : "border-gray-200 hover:border-blue-400 hover:bg-blue-50/50"
-            }`}
-          >
-            <span className="block text-xs font-bold uppercase tracking-wider text-blue-700">Option 2 · Optional</span>
-            <span className="mt-1 block font-bold text-gray-900">Upload research documents</span>
-            <span className="mt-1 block text-sm text-gray-600">
-              Add source PDFs or text files to review and analyze for your project.
-            </span>
-          </button>
-        </div>
+      {!isGuidelinesUploaded ? (
+        <section className="mb-8 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6">
+          <div>
+            <h2 className="text-xl font-black text-gray-900">Set up this research project</h2>
+            <p className="mt-1 text-sm text-gray-600">
+              Choose the setup that matches what you have. Guidelines create the chapter plan; research documents are optional.
+            </p>
+          </div>
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            <button
+              type="button"
+              aria-pressed={setupOption === "guidelines"}
+              onClick={() => setSetupOption(setupOption === "guidelines" ? null : "guidelines")}
+              className={`rounded-xl border p-4 text-left transition-colors ${
+                setupOption === "guidelines"
+                  ? "border-amber-500 bg-amber-50 ring-1 ring-amber-500"
+                  : "border-gray-200 hover:border-amber-400 hover:bg-amber-50/50"
+              }`}
+            >
+              <span className="block text-xs font-bold uppercase tracking-wider text-amber-700">Option 1 · Recommended</span>
+              <span className="mt-1 block font-bold text-gray-900">Add your university guidelines</span>
+              <span className="mt-1 block text-sm text-gray-600">
+                Upload your faculty manual so Etomu can build the right chapter plan and formatting.
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={setupOption === "documents"}
+              onClick={() => setSetupOption(setupOption === "documents" ? null : "documents")}
+              className={`rounded-xl border p-4 text-left transition-colors ${
+                setupOption === "documents"
+                  ? "border-blue-500 bg-blue-50 ring-1 ring-blue-500"
+                  : "border-gray-200 hover:border-blue-400 hover:bg-blue-50/50"
+              }`}
+            >
+              <span className="block text-xs font-bold uppercase tracking-wider text-blue-700">Option 2 · Optional</span>
+              <span className="mt-1 block font-bold text-gray-900">Upload research documents</span>
+              <span className="mt-1 block text-sm text-gray-600">
+                Add source PDFs or text files to review and analyze for your project.
+              </span>
+            </button>
+          </div>
 
-        {setupOption === "guidelines" && (
-          <div className="mt-5 border-t border-gray-100 pt-5">
-            <GuidelineUploader
-              projectId={projectId as string}
-              onComplete={handleGuidelinesComplete}
-              onBeforeUpload={requestPaidOperation}
-              onTermsRequired={() => {
-                setAcceptedTerms(false);
-                setTermsDialogOpen(true);
-              }}
-            />
+          {setupOption === "guidelines" && (
+            <div className="mt-5 border-t border-gray-100 pt-5">
+              <GuidelineUploader
+                projectId={projectId as string}
+                onComplete={handleGuidelinesComplete}
+                onBeforeUpload={requestPaidOperation}
+                onTermsRequired={() => {
+                  setAcceptedTerms(false);
+                  setTermsDialogOpen(true);
+                }}
+              />
+            </div>
+          )}
+          {setupOption === "documents" && (
+            <div className="mt-5 border-t border-gray-100 pt-5">
+              <DocumentAnalysisPanel
+                projectId={projectId as string}
+                sections={workspaceStructure
+                  .filter((section) => Boolean(project.content[section.key]))
+                  .map(({ key, label }) => ({ key, label }))}
+                guidelinesAvailable={isGuidelinesUploaded}
+                acceptedTerms={acceptedTerms}
+                onTermsRequired={() => setTermsDialogOpen(true)}
+                onBalanceChanged={setCreditBalance}
+                onInsert={(sectionKey, text) => {
+                  setAnalysisAppendText(text);
+                  setPreviewChapter(sectionKey);
+                  setIsEditingSection(true);
+                }}
+              />
+            </div>
+          )}
+        </section>
+      ) : (
+        <div className="mb-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              aria-pressed={setupOption === "documents"}
+              onClick={() => setSetupOption(setupOption === "documents" ? null : "documents")}
+              className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
+                setupOption === "documents"
+                  ? "border-blue-500 bg-blue-50 text-blue-800"
+                  : "border-gray-200 bg-white text-gray-700 hover:border-blue-300 hover:bg-blue-50/50"
+              }`}
+            >
+              {setupOption === "documents" ? "Hide research documents" : "Research documents"}
+            </button>
+            <button
+              type="button"
+              aria-pressed={setupOption === "guidelines"}
+              onClick={() => setSetupOption(setupOption === "guidelines" ? null : "guidelines")}
+              className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
+                setupOption === "guidelines"
+                  ? "border-amber-500 bg-amber-50 text-amber-800"
+                  : "border-gray-200 bg-white text-gray-700 hover:border-amber-300 hover:bg-amber-50/50"
+              }`}
+            >
+              {setupOption === "guidelines" ? "Hide guidelines" : "Update guidelines"}
+            </button>
           </div>
-        )}
-        {setupOption === "documents" && (
-          <div className="mt-5 border-t border-gray-100 pt-5">
-            <DocumentAnalysisPanel
-              projectId={projectId as string}
-              sections={workspaceStructure
-                .filter((section) => Boolean(project.content[section.key]))
-                .map(({ key, label }) => ({ key, label }))}
-              guidelinesAvailable={isGuidelinesUploaded}
-              acceptedTerms={acceptedTerms}
-              onTermsRequired={() => setTermsDialogOpen(true)}
-              onBalanceChanged={setCreditBalance}
-              onInsert={(sectionKey, text) => {
-                setAnalysisAppendText(text);
-                setPreviewChapter(sectionKey);
-                setIsEditingSection(true);
-              }}
-            />
-          </div>
-        )}
-      </section>
+          {setupOption === "guidelines" && (
+            <div className="mt-3 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+              <GuidelineUploader
+                projectId={projectId as string}
+                onComplete={handleGuidelinesComplete}
+                onBeforeUpload={requestPaidOperation}
+                onTermsRequired={() => {
+                  setAcceptedTerms(false);
+                  setTermsDialogOpen(true);
+                }}
+              />
+            </div>
+          )}
+          {setupOption === "documents" && (
+            <div className="mt-3 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+              <DocumentAnalysisPanel
+                projectId={projectId as string}
+                sections={workspaceStructure
+                  .filter((section) => Boolean(project.content[section.key]))
+                  .map(({ key, label }) => ({ key, label }))}
+                guidelinesAvailable={isGuidelinesUploaded}
+                acceptedTerms={acceptedTerms}
+                onTermsRequired={() => setTermsDialogOpen(true)}
+                onBalanceChanged={setCreditBalance}
+                onInsert={(sectionKey, text) => {
+                  setAnalysisAppendText(text);
+                  setPreviewChapter(sectionKey);
+                  setIsEditingSection(true);
+                }}
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       {!isGuidelinesUploaded && (
         <p className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">

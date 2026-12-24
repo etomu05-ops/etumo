@@ -384,12 +384,6 @@ export default function ResearchEditor({
   }, [documentSettings, editor, onSaved, projectId, saving, sectionKey]);
 
   useEffect(() => {
-    if (!loaded || !hasUnsavedChanges || saving || saveStatus !== "unsaved") return;
-    const timeout = window.setTimeout(() => void save(), 1_000);
-    return () => window.clearTimeout(timeout);
-  }, [hasUnsavedChanges, loaded, save, saveStatus, saving]);
-
-  useEffect(() => {
     if (!hasUnsavedChanges) return;
     const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
       event.preventDefault();
@@ -604,7 +598,7 @@ export default function ResearchEditor({
         >
           {showSupervisorCollections ? "Close sharing panel" : "Share with supervisor"}
         </button>
-        <span role="status" className={`ml-auto text-xs font-semibold ${
+        <span role="status" className={`ml-auto min-w-[7.5rem] text-right text-xs font-semibold tabular-nums ${
           saveStatus === "error" ? "text-red-700" : saveStatus === "unsaved" ? "text-amber-700" : "text-green-700"
         }`}>
           {saveStatus === "saving" ? "Saving changes..." : saveStatus === "error" ? "Save failed" : saveStatus === "unsaved" ? "Unsaved changes" : "All changes saved"}
@@ -843,7 +837,7 @@ export default function ResearchEditor({
           />
         </label>
         <p className="text-xs text-gray-500 sm:col-span-2">
-          Header and footer settings autosave with this section and are included in DOCX exports. Page numbers are not added automatically.
+          Header and footer settings are saved when you click Save changes and are included in DOCX exports. Page numbers are not added automatically.
         </p>
       </div>
       )}
