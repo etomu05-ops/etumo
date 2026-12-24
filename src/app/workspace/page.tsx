@@ -24,6 +24,11 @@ const ResearchEditor = dynamic(() => import("@/components/ResearchEditor"), {
   loading: () => <div className="p-8 text-center text-sm text-gray-500">Preparing editor...</div>,
 });
 
+const FullDocumentEditor = dynamic(() => import("@/components/FullDocumentEditor"), {
+  ssr: false,
+  loading: () => <div className="fixed inset-0 z-[120] flex items-center justify-center bg-gray-100 text-sm text-gray-600">Opening Full Document Studio...</div>,
+});
+
 interface ChapterStructure {
   key: string;
   label: string;
@@ -71,6 +76,7 @@ function WorkspaceContent() {
   const [generatingKey, setGeneratingKey] = useState<string | null>(null);
   const [previewChapter, setPreviewChapter] = useState<string | null>(null);
   const [isEditingSection, setIsEditingSection] = useState(false);
+  const [isEditingFullDocument, setIsEditingFullDocument] = useState(false);
   const [analysisAppendText, setAnalysisAppendText] = useState<string | undefined>();
 
   const [trafficErrorLevel, setTrafficErrorLevel] = useState<0 | 1 | 2>(0);
@@ -1306,9 +1312,17 @@ function WorkspaceContent() {
       <div className="mt-12 bg-white border border-gray-200 p-8 rounded-2xl text-center shadow-sm">
         <h3 className="text-xl font-black text-gray-900 mb-2">Complete Research Compilation</h3>
         <p className="text-gray-600 text-sm mb-6 max-w-lg mx-auto">
-          Export your saved chapters into one Microsoft Word document. Choose a free watermarked draft or a clean export charged in credits.
+          Edit all your saved chapters in one full-document studio, preview the compilation, or export to Microsoft Word.
         </p>
-        <div className="flex flex-col sm:flex-row justify-center gap-4">
+        <div className="flex flex-col sm:flex-row justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => setIsEditingFullDocument(true)}
+            disabled={generatedChapters.length === 0}
+            className="bg-[#d97706] text-white font-extrabold px-8 py-4 rounded-xl uppercase tracking-widest hover:bg-[#b45309] transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            Edit Full Document (Free)
+          </button>
           <button 
             onClick={() => setPreviewChapter("FULL_DOCUMENT")}
             disabled={generatedChapters.length === 0}
@@ -1325,6 +1339,32 @@ function WorkspaceContent() {
           </button>
         </div>
       </div>
+
+      {isEditingFullDocument && generatedChapters.length > 0 && (
+        <FullDocumentEditor
+          projectId={projectId as string}
+          projectTitle={project.topic}
+          sections={workspaceStructure
+            .filter((section) => Boolean(project.content[section.key]))
+            .map((section) => ({
+              key: section.key,
+              label: section.label,
+              text: project.content[section.key] || "",
+            }))}
+          onSectionSaved={(sectionKey, contentText) => {
+            setProject((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    content: { ...prev.content, [sectionKey]: contentText },
+                  }
+                : null
+            );
+          }}
+          onExport={handleDownloadFullDocument}
+          onClose={() => setIsEditingFullDocument(false)}
+        />
+      )}
 
       {/* --- ADD-ON TOOLS NAVIGATION --- */}
       <div className="mt-8 pt-8 border-t border-gray-200 grid grid-cols-1 sm:grid-cols-2 gap-4">
