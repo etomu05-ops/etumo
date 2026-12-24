@@ -77,7 +77,7 @@ export async function POST(req: Request) {
         initiationError: "MarzPay returned an invalid collection response.",
         updatedAt: FieldValue.serverTimestamp(),
       });
-      return NextResponse.json({ error: "MarzPay could not confirm the payment request." }, { status: 502 });
+      return NextResponse.json({ error: "Etomu Pay could not confirm the payment request." }, { status: 502 });
     }
 
     await paymentRef.update({

@@ -81,7 +81,7 @@ export default function OperationConfirmModal({
               ))}
             </ul>
             <p className="mt-3 text-xs text-amber-900">
-              Credit packages are available through one-time MarzPay Mobile Money checkout.{" "}
+              Credit packages are available through one-time Etomu Pay Mobile Money checkout.{" "}
               <Link href="/pricing" className="font-bold underline">Choose a package</Link>
             </p>
           </div>

@@ -25,7 +25,7 @@ export default function HowToPage() {
     {
       number: "03",
       title: "Export: Watermarked or Clean",
-      description: "Preview and save your work at no cost. Watermarked draft exports are free for a section or complete document, even at zero credits. Clean DOCX exports use credits: 5 for a section or 15 for the complete document. Credit packages are one-time UGX purchases through MarzPay Mobile Money; Etomu has no recurring subscription.",
+      description: "Preview and save your work at no cost. Watermarked draft exports are free for a section or complete document, even at zero credits. Clean DOCX exports use credits: 5 for a section or 15 for the complete document. Credit packages are one-time UGX purchases through Etomu Pay Mobile Money; Etomu has no recurring subscription.",
       color: "text-[#9333EA]",
       bgColor: "bg-purple-50"
     },

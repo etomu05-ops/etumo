@@ -870,7 +870,7 @@ function WorkspaceContent() {
         <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="top-up-title">
           <div className="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl">
             <h2 id="top-up-title" className="text-xl font-black text-gray-900">Choose a credit package</h2>
-            <p className="mt-2 text-sm text-gray-600">Credits are added only after MarzPay confirms your payment.</p>
+            <p className="mt-2 text-sm text-gray-600">Credits are added only after Etomu Pay confirms your payment.</p>
             <div className="mt-5 grid gap-3 sm:grid-cols-2">
               {([
                 ["credit_starter", PAYMENT_PRODUCTS.credit_starter],

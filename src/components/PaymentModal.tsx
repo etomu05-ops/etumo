@@ -97,7 +97,7 @@ export default function PaymentModal({ productId, description, onSuccess, onCanc
 
         {step === "input" && (
           <div className="animate-in slide-in-from-bottom-4 duration-300">
-            <h2 className="mb-2 text-2xl font-black tracking-tight text-gray-900">MarzPay checkout</h2>
+            <h2 className="mb-2 text-2xl font-black tracking-tight text-gray-900">Etomu Pay checkout</h2>
             <p className="mb-6 text-sm font-medium text-gray-500">{description}</p>
             <div className="mb-6 flex items-center justify-between border border-orange-200 bg-orange-50 p-4">
               <span className="text-xs font-bold uppercase tracking-widest text-orange-900">Total due</span>
@@ -105,7 +105,7 @@ export default function PaymentModal({ productId, description, onSuccess, onCanc
             </div>
             {product.kind === "credits" && (
               <p className="mb-4 text-sm font-semibold text-gray-700">
-                You will receive {product.credits.toLocaleString()} credits after MarzPay confirms payment.
+                You will receive {product.credits.toLocaleString()} credits after Etomu Pay confirms payment.
               </p>
             )}
             {errorMessage && <p className="mb-4 border border-red-200 bg-red-50 p-3 text-xs font-bold text-red-600">{errorMessage}</p>}
@@ -129,7 +129,7 @@ export default function PaymentModal({ productId, description, onSuccess, onCanc
         {step === "processing" && (
           <div className="animate-in zoom-in-95 py-8 text-center duration-300">
             <div className="mx-auto mb-6 h-12 w-12 animate-spin rounded-full border-4 border-gray-200 border-t-[#d97706]" />
-            <h3 className="mb-2 text-lg font-bold text-gray-900">Connecting to MarzPay...</h3>
+            <h3 className="mb-2 text-lg font-bold text-gray-900">Connecting to Etomu Pay...</h3>
             <p className="text-xs uppercase tracking-widest text-gray-500">Creating a secure collection</p>
           </div>
         )}
@@ -141,7 +141,7 @@ export default function PaymentModal({ productId, description, onSuccess, onCanc
             </div>
             <h3 className="mb-2 text-xl font-black tracking-tight text-gray-900">Check your phone</h3>
             <p className="mb-8 text-sm font-medium leading-relaxed text-gray-600">
-              Approve the MarzPay prompt sent to <b className="text-black">{phoneNumber}</b>.
+              Approve the Etomu Pay prompt sent to <b className="text-black">{phoneNumber}</b>.
             </p>
             <div className="flex items-center justify-center gap-3 text-xs font-bold uppercase tracking-widest text-[#d97706]">
               <div className="h-3 w-3 animate-spin rounded-full border-2 border-[#d97706] border-t-transparent" />
