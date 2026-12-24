@@ -340,10 +340,8 @@ function replaceTextInJson(
 interface SectionEditorBlockProps {
   projectId: string;
   section: FullDocumentSectionInput;
-  index: number;
-  isActive: boolean;
-  isDirty: boolean;
   isLoadingSettings: boolean;
+  documentSettings: DocumentSettings;
   onRegisterEditor: (sectionKey: string, editor: Editor | null) => void;
   onRegisterContainer: (sectionKey: string, el: HTMLElement | null) => void;
   onFocusSection: (sectionKey: string, editor: Editor) => void;
@@ -355,10 +353,8 @@ interface SectionEditorBlockProps {
 function SectionEditorBlock({
   projectId,
   section,
-  index,
-  isActive,
-  isDirty,
   isLoadingSettings,
+  documentSettings,
   onRegisterEditor,
   onRegisterContainer,
   onFocusSection,
@@ -366,7 +362,7 @@ function SectionEditorBlock({
   onSelectionChange,
   onDocumentSettingsLoaded,
 }: SectionEditorBlockProps) {
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const hydratingRef = useRef(false);
 
@@ -481,29 +477,29 @@ function SectionEditorBlock({
       onClick={() => {
         if (editor) onFocusSection(section.key, editor);
       }}
-      className={`scroll-mt-6 pb-8 ${index > 0 ? "mt-8 border-t border-dashed border-gray-300 pt-8" : ""}`}
+      className="scroll-mt-6 w-full max-w-[210mm] min-h-[297mm] bg-white shadow-lg ring-1 ring-gray-300 flex flex-col px-6 py-10 sm:px-[20mm] sm:py-[20mm]"
     >
-      <div className="mb-3 flex items-center justify-between gap-2 select-none">
-        <div className="flex items-center gap-2">
-          <span
-            className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-              isActive ? "bg-amber-100 text-amber-900" : "bg-gray-100 text-gray-500"
-            }`}
-          >
-            {index + 1}. {section.label}
-          </span>
-          {isDirty && (
-            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-              Unsaved
-            </span>
-          )}
-          {loading && <span className="text-[10px] text-gray-400">Syncing formatting...</span>}
+      {documentSettings.headerText && (
+        <div className="mb-6 border-b border-gray-200 pb-2 text-center text-xs text-gray-500 select-none">
+          {documentSettings.headerText}
         </div>
-        {loadError && <span className="text-[10px] text-red-600">{loadError}</span>}
+      )}
+
+      {loadError && (
+        <div className="mb-3 rounded border border-red-200 bg-red-50 px-3 py-1.5 text-[11px] text-red-700">
+          {loadError}
+        </div>
+      )}
+
+      <div className="flex-1">
+        <EditorContent editor={editor} />
       </div>
 
-      <EditorContent editor={editor} />
+      {documentSettings.footerText && (
+        <div className="mt-8 border-t border-gray-200 pt-2 text-center text-xs text-gray-500 select-none">
+          {documentSettings.footerText}
+        </div>
+      )}
     </section>
   );
 }
@@ -973,6 +969,7 @@ export default function FullDocumentEditor({
           <button
             type="button"
             onClick={() => setSidebarOpen((open) => !open)}
+            title={sidebarOpen ? "Hide Document Outline sidebar to expand your writing area." : "Show Document Outline sidebar to jump quickly to any section."}
             className="rounded border border-gray-300 bg-white px-2 py-1 text-[11px] font-bold text-gray-700 hover:bg-gray-50"
             aria-label={sidebarOpen ? "Hide document outline" : "Show document outline"}
           >
@@ -991,6 +988,7 @@ export default function FullDocumentEditor({
         <div className="flex shrink-0 items-center gap-1.5">
           <span
             role="status"
+            title="Current save status — use Save section or Save all to keep your changes."
             className={`hidden min-w-[7rem] text-right text-[11px] font-semibold tabular-nums sm:inline ${
               error
                 ? "text-red-700"
@@ -1012,6 +1010,7 @@ export default function FullDocumentEditor({
             type="button"
             onClick={() => void handleSaveActive()}
             disabled={!activeEditor || saving || !dirtyKeys[activeKey]}
+            title="Save Section (Ctrl+S) — Save changes in the currently active section."
             className="rounded-md border border-gray-300 bg-white px-2.5 py-1 text-[11px] font-bold text-gray-900 hover:bg-gray-50 disabled:opacity-40"
           >
             Save section
@@ -1020,6 +1019,7 @@ export default function FullDocumentEditor({
             type="button"
             onClick={() => void handleSaveAll()}
             disabled={saving || dirtyCount === 0}
+            title="Save All — Save every section that has unsaved edits."
             className="rounded-md bg-black px-2.5 py-1 text-[11px] font-bold text-white hover:bg-gray-800 disabled:bg-gray-300"
           >
             {saving ? "Saving..." : `Save all${dirtyCount > 0 ? ` (${dirtyCount})` : ""}`}
@@ -1027,6 +1027,7 @@ export default function FullDocumentEditor({
           <button
             type="button"
             onClick={onExport}
+            title="Export Document — Download your compiled research paper as a Word (.docx) file."
             className="rounded-md bg-[#d97706] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#b45309]"
           >
             Export
@@ -1034,6 +1035,7 @@ export default function FullDocumentEditor({
           <button
             type="button"
             onClick={handleClose}
+            title="Close Studio — Return to the workspace overview."
             className="rounded-md border border-gray-200 px-2 py-1 text-[11px] font-bold text-gray-600 hover:border-red-300 hover:text-red-700"
           >
             Close ✕
@@ -1047,9 +1049,9 @@ export default function FullDocumentEditor({
           <div className="flex items-center gap-0.5" role="tablist" aria-label="Editor ribbon tabs">
             {(
               [
-                { id: "formatting", label: "Formatting" },
-                { id: "tools", label: "Tools" },
-                { id: "ai", label: "AI Tools" },
+                { id: "formatting", label: "Formatting", tip: "Formatting — Fonts, sizes, bold/italic/underline, headings, lists, alignment, spacing, and indents. Click again to hide." },
+                { id: "tools", label: "Tools", tip: "Tools — Undo/Redo, tables, shapes, dividers, page breaks, Find & Replace, headers/footers, images, and zoom. Click again to hide." },
+                { id: "ai", label: "AI Tools", tip: "AI Tools — Humanize, rewrite, paraphrase, formalize, simplify, expand, shorten, fix grammar, or run a custom instruction on highlighted text (uses credits). Click again to hide." },
               ] as const
             ).map((tab) => {
               const selected = activeTab === tab.id;
@@ -1060,6 +1062,7 @@ export default function FullDocumentEditor({
                   role="tab"
                   aria-selected={selected}
                   onClick={() => toggleTab(tab.id)}
+                  title={tab.tip}
                   className={`relative px-3.5 py-1.5 text-xs font-bold transition-colors ${
                     selected
                       ? tab.id === "ai"
@@ -1081,7 +1084,10 @@ export default function FullDocumentEditor({
 
           <div className="flex items-center gap-2 text-[10px] text-gray-500">
             {creditBalance !== null && (
-              <span className="font-bold text-gray-700 tabular-nums">
+              <span
+                title="Your current available credit balance for AI tools and clean exports."
+                className="font-bold text-gray-700 tabular-nums"
+              >
                 {creditBalance} credits
               </span>
             )}
@@ -1089,7 +1095,7 @@ export default function FullDocumentEditor({
               type="button"
               onClick={() => setActiveTab((curr) => (curr ? null : "formatting"))}
               className="rounded px-1.5 py-0.5 text-[10px] font-semibold text-gray-500 hover:bg-gray-100 hover:text-gray-800"
-              title={activeTab ? "Collapse ribbon" : "Expand ribbon"}
+              title={activeTab ? "Hide Ribbon — Collapse the toolbar for more writing space." : "Show Ribbon — Expand the toolbar to access formatting, tools, and AI actions."}
             >
               {activeTab ? "▲ Hide" : "▼ Show"}
             </button>
@@ -1108,6 +1114,7 @@ export default function FullDocumentEditor({
                 }
               }}
               aria-label="Font family"
+              title="Font — Pick a typeface for the selected text."
               className="rounded border border-gray-300 bg-white px-2 py-1 text-xs"
             >
               <option value="">Font</option>
@@ -1124,6 +1131,7 @@ export default function FullDocumentEditor({
                 activeEditor?.chain().focus().setMark("textStyle", { fontSize: event.target.value || null }).run();
               }}
               aria-label="Font size"
+              title="Font Size — Change the size of the selected text (10–36 pt)."
               className="rounded border border-gray-300 bg-white px-2 py-1 text-xs"
             >
               <option value="">Size</option>
@@ -1139,6 +1147,7 @@ export default function FullDocumentEditor({
                 activeEditor?.chain().focus().toggleBold().run();
                 setToolbarTick((t) => t + 1);
               }}
+              title="Bold (Ctrl+B) — Make the selected text bold."
               className={`editor-tool font-bold ${activeEditor?.isActive("bold") ? "border-black bg-gray-900 text-white hover:bg-gray-800" : ""}`}
             >
               B
@@ -1149,6 +1158,7 @@ export default function FullDocumentEditor({
                 activeEditor?.chain().focus().toggleItalic().run();
                 setToolbarTick((t) => t + 1);
               }}
+              title="Italic (Ctrl+I) — Italicize the selected text."
               className={`editor-tool italic ${activeEditor?.isActive("italic") ? "border-black bg-gray-900 text-white hover:bg-gray-800" : ""}`}
             >
               I
@@ -1159,6 +1169,7 @@ export default function FullDocumentEditor({
                 activeEditor?.chain().focus().toggleUnderline().run();
                 setToolbarTick((t) => t + 1);
               }}
+              title="Underline (Ctrl+U) — Underline the selected text."
               className={`editor-tool underline ${activeEditor?.isActive("underline") ? "border-black bg-gray-900 text-white hover:bg-gray-800" : ""}`}
             >
               U
@@ -1169,6 +1180,7 @@ export default function FullDocumentEditor({
                 activeEditor?.chain().focus().toggleStrike().run();
                 setToolbarTick((t) => t + 1);
               }}
+              title="Strikethrough — Cross out text by drawing a line through it."
               className={`editor-tool line-through ${activeEditor?.isActive("strike") ? "border-black bg-gray-900 text-white hover:bg-gray-800" : ""}`}
             >
               S
@@ -1177,27 +1189,27 @@ export default function FullDocumentEditor({
               type="button"
               onClick={() => activeEditor?.chain().focus().unsetAllMarks().clearNodes().run()}
               className="editor-tool"
-              title="Clear formatting"
+              title="Clear Formatting — Remove all styles from the selected text, leaving plain text."
             >
               Clear
             </button>
             <span className="mx-0.5 h-4 w-px bg-gray-200" aria-hidden="true" />
 
-            <button type="button" onClick={() => activeEditor?.chain().focus().setParagraph().run()} className={`editor-tool ${activeEditor?.isActive("paragraph") ? "border-black bg-gray-200 font-bold" : ""}`}>P</button>
-            <button type="button" onClick={() => activeEditor?.chain().focus().toggleHeading({ level: 1 }).run()} className={`editor-tool ${activeEditor?.isActive("heading", { level: 1 }) ? "border-black bg-gray-200 font-bold" : ""}`}>H1</button>
-            <button type="button" onClick={() => activeEditor?.chain().focus().toggleHeading({ level: 2 }).run()} className={`editor-tool ${activeEditor?.isActive("heading", { level: 2 }) ? "border-black bg-gray-200 font-bold" : ""}`}>H2</button>
-            <button type="button" onClick={() => activeEditor?.chain().focus().toggleHeading({ level: 3 }).run()} className={`editor-tool ${activeEditor?.isActive("heading", { level: 3 }) ? "border-black bg-gray-200 font-bold" : ""}`}>H3</button>
+            <button type="button" onClick={() => activeEditor?.chain().focus().setParagraph().run()} title="Normal Text — Format the current block as a regular body paragraph." className={`editor-tool ${activeEditor?.isActive("paragraph") ? "border-black bg-gray-200 font-bold" : ""}`}>P</button>
+            <button type="button" onClick={() => activeEditor?.chain().focus().toggleHeading({ level: 1 }).run()} title="Heading 1 — Use for main chapter or major section titles." className={`editor-tool ${activeEditor?.isActive("heading", { level: 1 }) ? "border-black bg-gray-200 font-bold" : ""}`}>H1</button>
+            <button type="button" onClick={() => activeEditor?.chain().focus().toggleHeading({ level: 2 }).run()} title="Heading 2 — Use for secondary section headings." className={`editor-tool ${activeEditor?.isActive("heading", { level: 2 }) ? "border-black bg-gray-200 font-bold" : ""}`}>H2</button>
+            <button type="button" onClick={() => activeEditor?.chain().focus().toggleHeading({ level: 3 }).run()} title="Heading 3 — Use for subsection headings." className={`editor-tool ${activeEditor?.isActive("heading", { level: 3 }) ? "border-black bg-gray-200 font-bold" : ""}`}>H3</button>
             <span className="mx-0.5 h-4 w-px bg-gray-200" aria-hidden="true" />
 
-            <button type="button" onClick={() => activeEditor?.chain().focus().toggleBulletList().run()} className={`editor-tool ${activeEditor?.isActive("bulletList") ? "border-black bg-gray-200 font-bold" : ""}`}>Bullets</button>
-            <button type="button" onClick={() => activeEditor?.chain().focus().toggleOrderedList().run()} className={`editor-tool ${activeEditor?.isActive("orderedList") ? "border-black bg-gray-200 font-bold" : ""}`}>Numbered</button>
-            <button type="button" onClick={() => activeEditor?.chain().focus().toggleBlockquote().run()} className={`editor-tool ${activeEditor?.isActive("blockquote") ? "border-black bg-gray-200 font-bold" : ""}`}>Quote</button>
+            <button type="button" onClick={() => activeEditor?.chain().focus().toggleBulletList().run()} title="Bullets — Create a bulleted list." className={`editor-tool ${activeEditor?.isActive("bulletList") ? "border-black bg-gray-200 font-bold" : ""}`}>Bullets</button>
+            <button type="button" onClick={() => activeEditor?.chain().focus().toggleOrderedList().run()} title="Numbering — Create a numbered list." className={`editor-tool ${activeEditor?.isActive("orderedList") ? "border-black bg-gray-200 font-bold" : ""}`}>Numbered</button>
+            <button type="button" onClick={() => activeEditor?.chain().focus().toggleBlockquote().run()} title="Block Quote — Indent and style the selected text as a quotation." className={`editor-tool ${activeEditor?.isActive("blockquote") ? "border-black bg-gray-200 font-bold" : ""}`}>Quote</button>
             <span className="mx-0.5 h-4 w-px bg-gray-200" aria-hidden="true" />
 
-            <button type="button" onClick={() => activeEditor?.chain().focus().setTextAlign("left").run()} className={`editor-tool ${activeEditor?.isActive({ textAlign: "left" }) ? "border-black bg-gray-200 font-bold" : ""}`}>Left</button>
-            <button type="button" onClick={() => activeEditor?.chain().focus().setTextAlign("center").run()} className={`editor-tool ${activeEditor?.isActive({ textAlign: "center" }) ? "border-black bg-gray-200 font-bold" : ""}`}>Center</button>
-            <button type="button" onClick={() => activeEditor?.chain().focus().setTextAlign("right").run()} className={`editor-tool ${activeEditor?.isActive({ textAlign: "right" }) ? "border-black bg-gray-200 font-bold" : ""}`}>Right</button>
-            <button type="button" onClick={() => activeEditor?.chain().focus().setTextAlign("justify").run()} className={`editor-tool ${activeEditor?.isActive({ textAlign: "justify" }) ? "border-black bg-gray-200 font-bold" : ""}`}>Justify</button>
+            <button type="button" onClick={() => activeEditor?.chain().focus().setTextAlign("left").run()} title="Align Left — Align content with the left margin." className={`editor-tool ${activeEditor?.isActive({ textAlign: "left" }) ? "border-black bg-gray-200 font-bold" : ""}`}>Left</button>
+            <button type="button" onClick={() => activeEditor?.chain().focus().setTextAlign("center").run()} title="Center — Center content on the page." className={`editor-tool ${activeEditor?.isActive({ textAlign: "center" }) ? "border-black bg-gray-200 font-bold" : ""}`}>Center</button>
+            <button type="button" onClick={() => activeEditor?.chain().focus().setTextAlign("right").run()} title="Align Right — Align content with the right margin." className={`editor-tool ${activeEditor?.isActive({ textAlign: "right" }) ? "border-black bg-gray-200 font-bold" : ""}`}>Right</button>
+            <button type="button" onClick={() => activeEditor?.chain().focus().setTextAlign("justify").run()} title="Justify — Distribute text evenly between both margins." className={`editor-tool ${activeEditor?.isActive({ textAlign: "justify" }) ? "border-black bg-gray-200 font-bold" : ""}`}>Justify</button>
 
             <select
               value={lineSpacing}
@@ -1206,6 +1218,7 @@ export default function FullDocumentEditor({
                 if (event.target.value) updateParagraphFormatting("lineSpacing", Number(event.target.value));
               }}
               aria-label="Line spacing"
+              title="Line Spacing — Adjust the vertical space between lines of text."
               className="rounded border border-gray-300 bg-white px-2 py-1 text-xs"
             >
               <option value="">Spacing</option>
@@ -1221,6 +1234,7 @@ export default function FullDocumentEditor({
                 if (event.target.value) updateParagraphFormatting("firstLineIndentInches", Number(event.target.value));
               }}
               aria-label="First-line indent"
+              title="First-Line Indent — Indent the first line of the paragraph (0 to 2 inches)."
               className="rounded border border-gray-300 bg-white px-2 py-1 text-xs"
             >
               <option value="">Indent</option>
@@ -1237,18 +1251,18 @@ export default function FullDocumentEditor({
         {activeTab === "tools" && (
           <div className="border-t border-gray-100 bg-gray-50/70 px-3 py-1.5">
             <div className="flex flex-wrap items-center gap-1.5">
-              <button type="button" disabled={saving || !activeEditor?.can().undo()} onClick={() => activeEditor?.chain().focus().undo().run()} className="editor-tool" title="Undo (Ctrl+Z)">Undo</button>
-              <button type="button" disabled={saving || !activeEditor?.can().redo()} onClick={() => activeEditor?.chain().focus().redo().run()} className="editor-tool" title="Redo (Ctrl+Y)">Redo</button>
+              <button type="button" disabled={saving || !activeEditor?.can().undo()} onClick={() => activeEditor?.chain().focus().undo().run()} className="editor-tool" title="Undo (Ctrl+Z) — Revert your last action in this section.">Undo</button>
+              <button type="button" disabled={saving || !activeEditor?.can().redo()} onClick={() => activeEditor?.chain().focus().redo().run()} className="editor-tool" title="Redo (Ctrl+Y) — Reapply the action you just undid.">Redo</button>
               <span className="mx-0.5 h-4 w-px bg-gray-200" aria-hidden="true" />
 
-              <button type="button" onClick={() => activeEditor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} className="editor-tool">+ Table</button>
+              <button type="button" onClick={() => activeEditor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} title="Insert Table — Add a 3×3 table with a header row." className="editor-tool">+ Table</button>
               {isInTable && (
                 <>
-                  <button type="button" onClick={() => activeEditor?.chain().focus().addRowAfter().run()} className="editor-tool">+ Row</button>
-                  <button type="button" onClick={() => activeEditor?.chain().focus().deleteRow().run()} className="editor-tool">− Row</button>
-                  <button type="button" onClick={() => activeEditor?.chain().focus().addColumnAfter().run()} className="editor-tool">+ Col</button>
-                  <button type="button" onClick={() => activeEditor?.chain().focus().deleteColumn().run()} className="editor-tool">− Col</button>
-                  <button type="button" onClick={() => activeEditor?.chain().focus().deleteTable().run()} className="editor-tool text-red-700">Del Table</button>
+                  <button type="button" onClick={() => activeEditor?.chain().focus().addRowAfter().run()} title="Add Row — Insert a new row below the cursor." className="editor-tool">+ Row</button>
+                  <button type="button" onClick={() => activeEditor?.chain().focus().deleteRow().run()} title="Delete Row — Remove the current row from the table." className="editor-tool">− Row</button>
+                  <button type="button" onClick={() => activeEditor?.chain().focus().addColumnAfter().run()} title="Add Column — Insert a new column to the right." className="editor-tool">+ Col</button>
+                  <button type="button" onClick={() => activeEditor?.chain().focus().deleteColumn().run()} title="Delete Column — Remove the current column." className="editor-tool">− Col</button>
+                  <button type="button" onClick={() => activeEditor?.chain().focus().deleteTable().run()} title="Delete Table — Remove the entire table." className="editor-tool text-red-700">Del Table</button>
                 </>
               )}
               <select
@@ -1258,6 +1272,7 @@ export default function FullDocumentEditor({
                   event.target.value = "";
                 }}
                 aria-label="Insert shape"
+                title="Shapes — Insert a rectangle, oval, line, or arrow diagram shape."
                 className="rounded border border-gray-300 bg-white px-2 py-1 text-xs"
               >
                 <option value="">Shape</option>
@@ -1266,10 +1281,10 @@ export default function FullDocumentEditor({
                 <option value="line">Line</option>
                 <option value="arrow">Arrow</option>
               </select>
-              <button type="button" onClick={() => activeEditor?.chain().focus().setHorizontalRule().run()} className="editor-tool">Divider</button>
-              <button type="button" onClick={() => activeEditor?.chain().focus().insertContent({ type: "pageBreak" }).run()} className="editor-tool">Page break</button>
-              <button type="button" onClick={() => setShowFindReplace((open) => !open)} className={`editor-tool ${showFindReplace ? "border-black bg-gray-200 font-bold" : ""}`}>Find & Replace</button>
-              <button type="button" onClick={() => setShowHeaderFooter((open) => !open)} className={`editor-tool ${showHeaderFooter ? "border-black bg-gray-200 font-bold" : ""}`}>Header / Footer</button>
+              <button type="button" onClick={() => activeEditor?.chain().focus().setHorizontalRule().run()} title="Horizontal Divider — Insert a thin line across the page." className="editor-tool">Divider</button>
+              <button type="button" onClick={() => activeEditor?.chain().focus().insertContent({ type: "pageBreak" }).run()} title="Page Break — Start the following content on a new page when exported." className="editor-tool">Page break</button>
+              <button type="button" onClick={() => setShowFindReplace((open) => !open)} title="Find & Replace (Ctrl+F) — Search and replace words across the entire document." className={`editor-tool ${showFindReplace ? "border-black bg-gray-200 font-bold" : ""}`}>Find & Replace</button>
+              <button type="button" onClick={() => setShowHeaderFooter((open) => !open)} title="Header / Footer — Edit the running header and footer shown at the top and bottom of every page." className={`editor-tool ${showHeaderFooter ? "border-black bg-gray-200 font-bold" : ""}`}>Header / Footer</button>
 
               <div className="ml-auto flex items-center gap-1.5">
                 <input
@@ -1278,13 +1293,15 @@ export default function FullDocumentEditor({
                   onChange={(event) => setImageUrl(event.target.value)}
                   placeholder="HTTPS image URL"
                   aria-label="Image URL"
+                  title="Image URL — Paste an HTTPS image URL to embed in your document (use Firebase Storage URLs for Word export)."
                   className="w-36 rounded border border-gray-300 bg-white px-2 py-1 text-xs"
                 />
-                <button type="button" disabled={!imageUrl.trim()} onClick={addImage} className="editor-tool">Add image</button>
+                <button type="button" disabled={!imageUrl.trim()} onClick={addImage} title="Insert Image — Embed the pasted HTTPS image at the cursor." className="editor-tool">Add image</button>
                 <select
                   value={String(zoom)}
                   onChange={(event) => setZoom(Number(event.target.value))}
                   aria-label="Zoom level"
+                  title="Zoom — Adjust how large the document pages appear on screen."
                   className="rounded border border-gray-300 bg-white px-2 py-1 text-xs"
                 >
                   <option value="85">85%</option>
@@ -1398,6 +1415,7 @@ export default function FullDocumentEditor({
                   <button
                     type="button"
                     onClick={onPurchaseCredits}
+                    title="Buy Credits — Top up your account to run more AI edits and clean Word exports."
                     className="rounded-md bg-[#d97706] px-2 py-0.5 text-[10px] font-bold text-white hover:bg-[#b45309]"
                   >
                     Buy credits
@@ -1412,6 +1430,7 @@ export default function FullDocumentEditor({
                 maxLength={1000}
                 value={customAiPrompt}
                 onChange={(event) => setCustomAiPrompt(event.target.value)}
+                title="Custom AI Instruction — Tell the AI exactly how to revise the highlighted passage."
                 placeholder="Custom AI request (e.g., Make this sound more confident, add a transition sentence...)"
                 className="min-w-[260px] flex-1 rounded-md border border-amber-300 bg-white px-2.5 py-1 text-xs focus:border-[#d97706] focus:outline-none"
               />
@@ -1425,6 +1444,7 @@ export default function FullDocumentEditor({
                   !customAiPrompt.trim()
                 }
                 onClick={() => void handleRequestAi("custom-prompt", "Custom Request", customAiPrompt)}
+                title={`Run Custom Request (${OPERATION_TARIFFS.customHighlightPrompt} credits) — Revise the highlighted text using your custom instruction above.`}
                 className="rounded-md bg-black px-3 py-1 text-xs font-bold text-white hover:bg-gray-800 disabled:bg-gray-300"
               >
                 {quotingAi ? "Checking..." : runningAi ? "Running..." : `Run custom (${OPERATION_TARIFFS.customHighlightPrompt} cr)`}
@@ -1531,6 +1551,7 @@ export default function FullDocumentEditor({
                     key={section.key}
                     type="button"
                     onClick={() => scrollToSection(section.key)}
+                    title={`Jump to ${section.label} (Page ${index + 1})`}
                     className={`mb-1 flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
                       isActive
                         ? "bg-amber-50 text-amber-950 ring-1 ring-amber-400"
@@ -1564,32 +1585,20 @@ export default function FullDocumentEditor({
 
         <main ref={scrollContainerRef} className="flex-1 overflow-y-auto bg-gray-200 p-4 sm:p-8">
           <div
-            className="mx-auto bg-white shadow-lg ring-1 ring-gray-300"
+            className="flex flex-col items-center gap-8"
             style={{
-              width: "210mm",
-              maxWidth: "100%",
-              minHeight: "297mm",
-              padding: "20mm",
               transform: zoom !== 100 ? `scale(${zoom / 100})` : undefined,
               transformOrigin: "top center",
               marginBottom: zoom > 100 ? `${(zoom - 100) * 1.6}px` : undefined,
             }}
           >
-            {documentSettings.headerText && (
-              <div className="mb-6 border-b border-gray-200 pb-2 text-center text-xs text-gray-500">
-                {documentSettings.headerText}
-              </div>
-            )}
-
             {sections.map((section, index) => (
               <SectionEditorBlock
                 key={section.key}
                 projectId={projectId}
                 section={section}
-                index={index}
-                isActive={section.key === activeKey}
-                isDirty={Boolean(dirtyKeys[section.key])}
                 isLoadingSettings={!settingsLoaded && index === 0}
+                documentSettings={documentSettings}
                 onRegisterEditor={registerEditor}
                 onRegisterContainer={registerContainer}
                 onFocusSection={handleFocusSection}
@@ -1598,21 +1607,20 @@ export default function FullDocumentEditor({
                 onDocumentSettingsLoaded={handleDocumentSettingsLoaded}
               />
             ))}
-
-            {documentSettings.footerText && (
-              <div className="mt-8 border-t border-gray-200 pt-2 text-center text-xs text-gray-500">
-                {documentSettings.footerText}
-              </div>
-            )}
           </div>
         </main>
       </div>
 
       <footer className="flex shrink-0 items-center justify-between border-t border-gray-200 bg-white px-4 py-1 text-[11px] text-gray-600">
-        <span className="tabular-nums">
-          Section: {activeWordCount.toLocaleString()} words · Document: {totalWords.toLocaleString()} words (~{totalPages} pages)
+        <span
+          title="Current page section and total word count across your document."
+          className="tabular-nums"
+        >
+          Page {Math.max(1, sections.findIndex((s) => s.key === activeKey) + 1)} of {sections.length} · Section: {activeWordCount.toLocaleString()} words · Total: {totalWords.toLocaleString()} words (~{totalPages} print pages)
         </span>
-        <span>Manual save mode · Full document view</span>
+        <span title="Hover any tab or tool above to see what it does.">
+          Print Preview Layout · Manual Save
+        </span>
       </footer>
 
       <OperationConfirmModal
