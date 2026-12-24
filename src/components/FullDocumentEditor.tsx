@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Extension, Node, type JSONContent } from "@tiptap/core";
+import { Extension, Node, type Editor, type JSONContent } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import TextAlign from "@tiptap/extension-text-align";
@@ -14,7 +14,7 @@ import Image from "@tiptap/extension-image";
 import FontFamily from "@tiptap/extension-font-family";
 import TextStyle from "@tiptap/extension-text-style";
 import { auth } from "@/lib/firebase";
-import { readApiResponse } from "@/lib/client-api";
+import { readApiBody, readApiResponse } from "@/lib/client-api";
 import { plainTextToEditorDocument } from "@/lib/editor-content";
 import {
   DEFAULT_DOCUMENT_SETTINGS,
@@ -22,6 +22,8 @@ import {
   type DocumentSettings,
 } from "@/lib/document-settings";
 import { getEditorShapeSvg, isEditorShape, type EditorShape } from "@/lib/editor-shapes";
+import { OPERATION_TARIFFS } from "@/lib/pricing";
+import OperationConfirmModal, { type OperationQuote } from "@/components/OperationConfirmModal";
 
 export interface FullDocumentSectionInput {
   key: string;
@@ -34,10 +36,121 @@ interface FullDocumentEditorProps {
   projectTitle: string;
   sections: FullDocumentSectionInput[];
   initialSectionKey?: string;
+  creditBalance?: number | null;
+  onBalanceChanged?: (newBalance: number) => void;
+  onTermsRequired?: () => void;
+  onPurchaseCredits?: () => void;
   onSectionSaved: (sectionKey: string, contentText: string) => void;
   onExport: () => void;
   onClose: () => void;
 }
+
+type RibbonTab = "formatting" | "tools" | "ai";
+type HighlightAction = "quick-edit" | "similarity-polish" | "custom-prompt";
+
+interface SelectionSnapshot {
+  sectionKey: string;
+  from: number;
+  to: number;
+  text: string;
+}
+
+interface PendingAiRequest {
+  quote: OperationQuote;
+  action: HighlightAction;
+  label: string;
+  prompt: string | null;
+  selection: SelectionSnapshot;
+}
+
+interface AiProposal {
+  label: string;
+  sectionKey: string;
+  from: number;
+  to: number;
+  original: string;
+  replacement: string;
+}
+
+interface AiPreset {
+  id: string;
+  label: string;
+  action: HighlightAction;
+  credits: number;
+  prompt?: string;
+  description: string;
+}
+
+const AI_PRESETS: AiPreset[] = [
+  {
+    id: "humanize",
+    label: "Humanize",
+    action: "custom-prompt",
+    credits: OPERATION_TARIFFS.customHighlightPrompt,
+    prompt:
+      "Humanize this passage so it reads naturally, smoothly, and engagingly with varied sentence rhythm while keeping its academic tone, factual meaning, and all citations.",
+    description: "Make tone sound natural and readable",
+  },
+  {
+    id: "rewrite",
+    label: "Rewrite",
+    action: "quick-edit",
+    credits: OPERATION_TARIFFS.quickHighlightEdit,
+    description: "Improve clarity, flow, and academic tone",
+  },
+  {
+    id: "paraphrase",
+    label: "Paraphrase",
+    action: "similarity-polish",
+    credits: OPERATION_TARIFFS.similarityAndAiPolish,
+    description: "Fresh phrasing while preserving meaning and citations",
+  },
+  {
+    id: "formalize",
+    label: "Formalize",
+    action: "custom-prompt",
+    credits: OPERATION_TARIFFS.customHighlightPrompt,
+    prompt:
+      "Rewrite this passage in a more formal, scholarly academic style while keeping its meaning and all citations.",
+    description: "Elevate to formal academic register",
+  },
+  {
+    id: "simplify",
+    label: "Simplify",
+    action: "custom-prompt",
+    credits: OPERATION_TARIFFS.customHighlightPrompt,
+    prompt:
+      "Simplify this passage so it is clearer and easier to read while keeping its meaning and all citations.",
+    description: "Make complex sentences clearer",
+  },
+  {
+    id: "expand",
+    label: "Expand",
+    action: "custom-prompt",
+    credits: OPERATION_TARIFFS.customHighlightPrompt,
+    prompt:
+      "Expand and elaborate slightly on this passage with clearer academic flow and explanation without inventing facts or citations.",
+    description: "Add clarity and detail without inventing facts",
+  },
+  {
+    id: "shorten",
+    label: "Shorten",
+    action: "custom-prompt",
+    credits: OPERATION_TARIFFS.customHighlightPrompt,
+    prompt:
+      "Condense this passage to be more concise while preserving all key points, meaning, and citations.",
+    description: "Tighten wording and remove filler",
+  },
+  {
+    id: "grammar",
+    label: "Fix Grammar",
+    action: "custom-prompt",
+    credits: OPERATION_TARIFFS.customHighlightPrompt,
+    prompt:
+      "Fix grammar, spelling, punctuation, and awkward phrasing only, keeping the original voice, meaning, and citations.",
+    description: "Correct grammar and punctuation only",
+  },
+];
 
 const StyledTextStyle = TextStyle.extend({
   addAttributes() {
@@ -224,53 +337,37 @@ function replaceTextInJson(
   };
 }
 
-export default function FullDocumentEditor({
+interface SectionEditorBlockProps {
+  projectId: string;
+  section: FullDocumentSectionInput;
+  index: number;
+  isActive: boolean;
+  isDirty: boolean;
+  isLoadingSettings: boolean;
+  onRegisterEditor: (sectionKey: string, editor: Editor | null) => void;
+  onRegisterContainer: (sectionKey: string, el: HTMLElement | null) => void;
+  onFocusSection: (sectionKey: string, editor: Editor) => void;
+  onSectionUpdate: (sectionKey: string, wordCount: number) => void;
+  onSelectionChange: (selection: SelectionSnapshot | null, sectionKey: string) => void;
+  onDocumentSettingsLoaded: (settings: DocumentSettings) => void;
+}
+
+function SectionEditorBlock({
   projectId,
-  projectTitle,
-  sections,
-  initialSectionKey,
-  onSectionSaved,
-  onExport,
-  onClose,
-}: FullDocumentEditorProps) {
-  const [activeKey, setActiveKey] = useState<string>(
-    initialSectionKey && sections.some((s) => s.key === initialSectionKey)
-      ? initialSectionKey
-      : sections[0]?.key ?? ""
-  );
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [showHeaderFooter, setShowHeaderFooter] = useState(false);
-  const [showFindReplace, setShowFindReplace] = useState(false);
-  const [findQuery, setFindQuery] = useState("");
-  const [replaceQuery, setReplaceQuery] = useState("");
-  const [matchCase, setMatchCase] = useState(false);
-  const [findNotice, setFindNotice] = useState<string | null>(null);
-  const [zoom, setZoom] = useState<number>(100);
-  const [fontFamily, setFontFamily] = useState("");
-  const [fontSize, setFontSize] = useState("");
-  const [lineSpacing, setLineSpacing] = useState("");
-  const [firstLineIndentInches, setFirstLineIndentInches] = useState("");
-  const [imageUrl, setImageUrl] = useState("");
-  const [loadingSection, setLoadingSection] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [documentSettings, setDocumentSettings] = useState<DocumentSettings>(DEFAULT_DOCUMENT_SETTINGS);
-
-  const [cachedDocs, setCachedDocs] = useState<Record<string, JSONContent>>({});
-  const [dirtyKeys, setDirtyKeys] = useState<Record<string, boolean>>({});
-  const [sectionWords, setSectionWords] = useState<Record<string, number>>(() => {
-    const initial: Record<string, number> = {};
-    for (const section of sections) {
-      initial[section.key] = countWords(section.text);
-    }
-    return initial;
-  });
-
-  const activeKeyRef = useRef(activeKey);
-  useEffect(() => {
-    activeKeyRef.current = activeKey;
-  }, [activeKey]);
+  section,
+  index,
+  isActive,
+  isDirty,
+  isLoadingSettings,
+  onRegisterEditor,
+  onRegisterContainer,
+  onFocusSection,
+  onSectionUpdate,
+  onSelectionChange,
+  onDocumentSettingsLoaded,
+}: SectionEditorBlockProps) {
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const hydratingRef = useRef(false);
 
   const editor = useEditor({
@@ -290,24 +387,241 @@ export default function FullDocumentEditor({
       PageBreakNode,
       ShapeNode,
     ],
-    content: { type: "doc", content: [{ type: "paragraph" }] },
+    content: plainTextToEditorDocument(section.text),
     editorProps: {
       attributes: {
-        class: "min-h-[257mm] w-full focus:outline-none prose max-w-none",
+        class: "min-h-[120px] w-full focus:outline-none prose max-w-none",
       },
+    },
+    onFocus: ({ editor: instance }) => {
+      onFocusSection(section.key, instance);
     },
     onUpdate: ({ editor: instance }) => {
       if (hydratingRef.current) return;
-      const key = activeKeyRef.current;
-      if (!key) return;
-      const json = instance.getJSON();
-      const words = countWords(instance.getText());
-      setCachedDocs((prev) => ({ ...prev, [key]: json }));
-      setDirtyKeys((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
-      setSectionWords((prev) => (prev[key] === words ? prev : { ...prev, [key]: words }));
-      setStatusMessage(null);
+      onSectionUpdate(section.key, countWords(instance.getText()));
+    },
+    onSelectionUpdate: ({ editor: instance }) => {
+      const { from, to } = instance.state.selection;
+      const text = instance.state.doc.textBetween(from, to, "\n").trim();
+      if (text) {
+        onSelectionChange({ sectionKey: section.key, from, to, text }, section.key);
+      } else {
+        onSelectionChange(null, section.key);
+      }
+      onFocusSection(section.key, instance);
     },
   });
+
+  useEffect(() => {
+    onRegisterEditor(section.key, editor);
+    return () => {
+      onRegisterEditor(section.key, null);
+    };
+  }, [editor, onRegisterEditor, section.key]);
+
+  useEffect(() => {
+    if (!editor) return;
+    let cancelled = false;
+
+    const loadSaved = async () => {
+      setLoading(true);
+      setLoadError(null);
+      try {
+        const idToken = await auth.currentUser?.getIdToken();
+        if (!idToken) {
+          setLoading(false);
+          return;
+        }
+        const response = await fetch(
+          `/api/sections?projectId=${encodeURIComponent(projectId)}&sectionKey=${encodeURIComponent(section.key)}`,
+          { headers: { Authorization: `Bearer ${idToken}` } }
+        );
+        if (!response.ok) {
+          setLoading(false);
+          return;
+        }
+        const data = await readApiResponse<{
+          contentJson?: JSONContent | null;
+          documentSettings?: unknown;
+        }>(response, "Unable to load this section.");
+        if (cancelled) return;
+
+        if (isLoadingSettings && data.documentSettings) {
+          const parsedSettings = parseDocumentSettings(data.documentSettings);
+          if (parsedSettings) onDocumentSettingsLoaded(parsedSettings);
+        }
+
+        if (data.contentJson && data.contentJson.type === "doc") {
+          hydratingRef.current = true;
+          editor.commands.setContent(data.contentJson, false);
+          hydratingRef.current = false;
+          onSectionUpdate(section.key, countWords(editor.getText()));
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setLoadError(err instanceof Error ? err.message : "Could not load saved formatting.");
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    void loadSaved();
+    return () => {
+      cancelled = true;
+    };
+    // Intentionally load each section once on mount so edits are never overwritten.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editor, projectId, section.key]);
+
+  return (
+    <section
+      ref={(el) => onRegisterContainer(section.key, el)}
+      data-section-key={section.key}
+      onClick={() => {
+        if (editor) onFocusSection(section.key, editor);
+      }}
+      className={`scroll-mt-6 pb-8 ${index > 0 ? "mt-8 border-t border-dashed border-gray-300 pt-8" : ""}`}
+    >
+      <div className="mb-3 flex items-center justify-between gap-2 select-none">
+        <div className="flex items-center gap-2">
+          <span
+            className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+              isActive ? "bg-amber-100 text-amber-900" : "bg-gray-100 text-gray-500"
+            }`}
+          >
+            {index + 1}. {section.label}
+          </span>
+          {isDirty && (
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+              Unsaved
+            </span>
+          )}
+          {loading && <span className="text-[10px] text-gray-400">Syncing formatting...</span>}
+        </div>
+        {loadError && <span className="text-[10px] text-red-600">{loadError}</span>}
+      </div>
+
+      <EditorContent editor={editor} />
+    </section>
+  );
+}
+
+export default function FullDocumentEditor({
+  projectId,
+  projectTitle,
+  sections,
+  initialSectionKey,
+  creditBalance = null,
+  onBalanceChanged,
+  onTermsRequired,
+  onPurchaseCredits,
+  onSectionSaved,
+  onExport,
+  onClose,
+}: FullDocumentEditorProps) {
+  const [activeKey, setActiveKey] = useState<string>(
+    initialSectionKey && sections.some((s) => s.key === initialSectionKey)
+      ? initialSectionKey
+      : sections[0]?.key ?? ""
+  );
+  const [activeEditor, setActiveEditor] = useState<Editor | null>(null);
+  const [, setToolbarTick] = useState(0);
+  const [activeTab, setActiveTab] = useState<RibbonTab | null>("formatting");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [showHeaderFooter, setShowHeaderFooter] = useState(false);
+  const [showFindReplace, setShowFindReplace] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [replaceQuery, setReplaceQuery] = useState("");
+  const [matchCase, setMatchCase] = useState(false);
+  const [findNotice, setFindNotice] = useState<string | null>(null);
+  const [zoom, setZoom] = useState<number>(100);
+  const [fontFamily, setFontFamily] = useState("");
+  const [fontSize, setFontSize] = useState("");
+  const [lineSpacing, setLineSpacing] = useState("");
+  const [firstLineIndentInches, setFirstLineIndentInches] = useState("");
+  const [imageUrl, setImageUrl] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [documentSettings, setDocumentSettings] = useState<DocumentSettings>(DEFAULT_DOCUMENT_SETTINGS);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+
+  const [dirtyKeys, setDirtyKeys] = useState<Record<string, boolean>>({});
+  const [sectionWords, setSectionWords] = useState<Record<string, number>>(() => {
+    const initial: Record<string, number> = {};
+    for (const section of sections) {
+      initial[section.key] = countWords(section.text);
+    }
+    return initial;
+  });
+
+  // AI highlight editing state
+  const [selection, setSelection] = useState<SelectionSnapshot | null>(null);
+  const [customAiPrompt, setCustomAiPrompt] = useState("");
+  const [quotingAi, setQuotingAi] = useState(false);
+  const [runningAi, setRunningAi] = useState(false);
+  const [pendingAi, setPendingAi] = useState<PendingAiRequest | null>(null);
+  const [aiProposal, setAiProposal] = useState<AiProposal | null>(null);
+  const [localInsufficient, setLocalInsufficient] = useState<{ required: number; available: number } | null>(null);
+
+  const editorsRef = useRef<Map<string, Editor>>(new Map());
+  const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
+  const scrollContainerRef = useRef<HTMLElement | null>(null);
+  const activeKeyRef = useRef(activeKey);
+  useEffect(() => {
+    activeKeyRef.current = activeKey;
+  }, [activeKey]);
+
+  const registerEditor = useCallback((sectionKey: string, instance: Editor | null) => {
+    if (instance) {
+      editorsRef.current.set(sectionKey, instance);
+      if (sectionKey === activeKeyRef.current) {
+        setActiveEditor(instance);
+      }
+    } else {
+      editorsRef.current.delete(sectionKey);
+    }
+  }, []);
+
+  const registerContainer = useCallback((sectionKey: string, el: HTMLElement | null) => {
+    sectionRefs.current[sectionKey] = el;
+  }, []);
+
+  const handleFocusSection = useCallback((sectionKey: string, instance: Editor) => {
+    setActiveKey(sectionKey);
+    setActiveEditor(instance);
+    setToolbarTick((t) => t + 1);
+  }, []);
+
+  const handleSectionUpdate = useCallback((sectionKey: string, wordCount: number) => {
+    setSectionWords((prev) => (prev[sectionKey] === wordCount ? prev : { ...prev, [sectionKey]: wordCount }));
+    setDirtyKeys((prev) => (prev[sectionKey] ? prev : { ...prev, [sectionKey]: true }));
+    setStatusMessage(null);
+  }, []);
+
+  const handleSelectionChange = useCallback((nextSelection: SelectionSnapshot | null, sectionKey: string) => {
+    if (nextSelection) {
+      setSelection(nextSelection);
+    } else {
+      setSelection((prev) => (prev?.sectionKey === sectionKey ? null : prev));
+    }
+  }, []);
+
+  const handleDocumentSettingsLoaded = useCallback((settings: DocumentSettings) => {
+    setDocumentSettings(settings);
+    setSettingsLoaded(true);
+  }, []);
+
+  // Scroll to initialSectionKey once mounted if provided
+  useEffect(() => {
+    if (!initialSectionKey) return;
+    const timer = window.setTimeout(() => {
+      sectionRefs.current[initialSectionKey]?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [initialSectionKey]);
 
   const dirtyCount = useMemo(
     () => Object.values(dirtyKeys).filter(Boolean).length,
@@ -321,71 +635,7 @@ export default function FullDocumentEditor({
   const totalPages = Math.max(1, Math.ceil(totalWords / 250));
   const activeSection = sections.find((s) => s.key === activeKey);
   const activeWordCount = sectionWords[activeKey] ?? 0;
-
-  useEffect(() => {
-    if (!editor || !activeKey) return;
-    let cancelled = false;
-
-    const loadSection = async () => {
-      if (cachedDocs[activeKey]) {
-        hydratingRef.current = true;
-        editor.commands.setContent(cachedDocs[activeKey], false);
-        hydratingRef.current = false;
-        return;
-      }
-
-      setLoadingSection(true);
-      setError(null);
-      try {
-        const idToken = await auth.currentUser?.getIdToken();
-        if (!idToken) throw new Error("Please sign in again to load this section.");
-        const response = await fetch(
-          `/api/sections?projectId=${encodeURIComponent(projectId)}&sectionKey=${encodeURIComponent(activeKey)}`,
-          { headers: { Authorization: `Bearer ${idToken}` } }
-        );
-        const data = await readApiResponse<{
-          contentJson?: JSONContent | null;
-          contentText?: string;
-          documentSettings?: unknown;
-        }>(response, "Unable to load this section.");
-        if (cancelled) return;
-
-        if (data.documentSettings) {
-          const parsedSettings = parseDocumentSettings(data.documentSettings);
-          if (parsedSettings) setDocumentSettings(parsedSettings);
-        }
-
-        const fallbackText =
-          typeof data.contentText === "string"
-            ? data.contentText
-            : sections.find((s) => s.key === activeKey)?.text ?? "";
-        const doc =
-          data.contentJson && data.contentJson.type === "doc"
-            ? data.contentJson
-            : plainTextToEditorDocument(fallbackText);
-
-        hydratingRef.current = true;
-        editor.commands.setContent(doc, false);
-        hydratingRef.current = false;
-
-        setCachedDocs((prev) => ({ ...prev, [activeKey]: doc }));
-        setSectionWords((prev) => ({ ...prev, [activeKey]: countWords(editor.getText()) }));
-      } catch (loadError) {
-        if (!cancelled) {
-          setError(loadError instanceof Error ? loadError.message : "Unable to load this section.");
-        }
-      } finally {
-        if (!cancelled) setLoadingSection(false);
-      }
-    };
-
-    void loadSection();
-    return () => {
-      cancelled = true;
-    };
-    // Intentionally omit cachedDocs so editing the active doc doesn't trigger re-hydration.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeKey, editor, projectId]);
+  const selectedWordCount = selection ? countWords(selection.text) : 0;
 
   useEffect(() => {
     if (dirtyCount === 0) return;
@@ -396,6 +646,17 @@ export default function FullDocumentEditor({
     window.addEventListener("beforeunload", warnBeforeLeaving);
     return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
   }, [dirtyCount]);
+
+  const scrollToSection = (sectionKey: string) => {
+    setActiveKey(sectionKey);
+    const instance = editorsRef.current.get(sectionKey);
+    if (instance) setActiveEditor(instance);
+    sectionRefs.current[sectionKey]?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const toggleTab = (tab: RibbonTab) => {
+    setActiveTab((current) => (current === tab ? null : tab));
+  };
 
   const saveSingleSection = useCallback(
     async (key: string, docJson: JSONContent): Promise<boolean> => {
@@ -434,23 +695,23 @@ export default function FullDocumentEditor({
   );
 
   const handleSaveActive = useCallback(async () => {
-    if (!editor || saving || !activeKey) return;
+    const key = activeKeyRef.current;
+    const instance = key ? editorsRef.current.get(key) : null;
+    if (!instance || saving || !key) return;
     setSaving(true);
     setError(null);
     try {
-      const currentJson = editor.getJSON();
-      setCachedDocs((prev) => ({ ...prev, [activeKey]: currentJson }));
-      await saveSingleSection(activeKey, currentJson);
+      await saveSingleSection(key, instance.getJSON());
       setStatusMessage("Section saved");
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Unable to save this section.");
     } finally {
       setSaving(false);
     }
-  }, [activeKey, editor, saveSingleSection, saving]);
+  }, [saveSingleSection, saving]);
 
   const handleSaveAll = useCallback(async () => {
-    if (!editor || saving) return;
+    if (saving) return;
     const keysToSave = Array.from(
       new Set(Object.keys(dirtyKeys).filter((key) => dirtyKeys[key]))
     );
@@ -461,15 +722,10 @@ export default function FullDocumentEditor({
     setSaving(true);
     setError(null);
     try {
-      const latestActiveJson = editor.getJSON();
-      const snapshots: Record<string, JSONContent> = {
-        ...cachedDocs,
-        ...(activeKey ? { [activeKey]: latestActiveJson } : {}),
-      };
       for (const key of keysToSave) {
-        const doc = snapshots[key];
-        if (!doc) continue;
-        await saveSingleSection(key, doc);
+        const instance = editorsRef.current.get(key);
+        if (!instance) continue;
+        await saveSingleSection(key, instance.getJSON());
       }
       setStatusMessage(`Saved ${keysToSave.length} ${keysToSave.length === 1 ? "section" : "sections"}`);
     } catch (saveError) {
@@ -477,7 +733,7 @@ export default function FullDocumentEditor({
     } finally {
       setSaving(false);
     }
-  }, [activeKey, cachedDocs, dirtyKeys, editor, saveSingleSection, saving]);
+  }, [dirtyKeys, saveSingleSection, saving]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -487,6 +743,7 @@ export default function FullDocumentEditor({
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
         event.preventDefault();
+        setActiveTab("tools");
         setShowFindReplace((open) => !open);
       }
     };
@@ -498,20 +755,21 @@ export default function FullDocumentEditor({
     attribute: "lineSpacing" | "firstLineIndentInches",
     value: number
   ) => {
-    if (!editor) return;
-    editor.chain().focus().updateAttributes("paragraph", { [attribute]: value }).run();
-    editor.chain().focus().updateAttributes("heading", { [attribute]: value }).run();
+    if (!activeEditor) return;
+    activeEditor.chain().focus().updateAttributes("paragraph", { [attribute]: value }).run();
+    activeEditor.chain().focus().updateAttributes("heading", { [attribute]: value }).run();
+    setToolbarTick((t) => t + 1);
   };
 
   const addImage = () => {
-    if (!editor) return;
+    if (!activeEditor) return;
     try {
       const url = new URL(imageUrl.trim());
       if (url.protocol !== "https:") {
-        setError("Only HTTPS Firebase Storage image URLs can be embedded.");
+        setError("Only HTTPS image URLs can be embedded.");
         return;
       }
-      editor.chain().focus().setImage({ src: url.href }).run();
+      activeEditor.chain().focus().setImage({ src: url.href }).run();
       setImageUrl("");
       setError(null);
     } catch {
@@ -520,23 +778,182 @@ export default function FullDocumentEditor({
   };
 
   const insertShape = (shape: EditorShape) => {
-    editor?.chain().focus().insertContent({ type: "shape", attrs: { shape } }).run();
+    activeEditor?.chain().focus().insertContent({ type: "shape", attrs: { shape } }).run();
   };
 
   const handleReplaceAll = () => {
-    if (!editor || !findQuery) return;
-    const counter = { count: 0 };
-    const updated = replaceTextInJson(editor.getJSON(), findQuery, replaceQuery, matchCase, counter);
-    if (counter.count === 0) {
-      setFindNotice("No matches found in this section.");
+    if (!findQuery) return;
+    let totalMatches = 0;
+    for (const [key, instance] of Array.from(editorsRef.current.entries())) {
+      const counter = { count: 0 };
+      const updated = replaceTextInJson(instance.getJSON(), findQuery, replaceQuery, matchCase, counter);
+      if (counter.count > 0) {
+        totalMatches += counter.count;
+        instance.commands.setContent(updated, true);
+        setDirtyKeys((prev) => ({ ...prev, [key]: true }));
+        setSectionWords((prev) => ({ ...prev, [key]: countWords(instance.getText()) }));
+      }
+    }
+    if (totalMatches === 0) {
+      setFindNotice("No matches found in the document.");
       return;
     }
-    editor.commands.setContent(updated, true);
-    setFindNotice(`Replaced ${counter.count} ${counter.count === 1 ? "match" : "matches"} in this section.`);
+    setFindNotice(`Replaced ${totalMatches} ${totalMatches === 1 ? "match" : "matches"} across the document.`);
+  };
+
+  const handleRequestAi = async (
+    action: HighlightAction,
+    label: string,
+    prompt?: string
+  ) => {
+    if (!selection || !selection.text.trim()) {
+      setError("Highlight some text in the document first, then pick an AI tool.");
+      return;
+    }
+    if (selectedWordCount > 500) {
+      setError("AI highlight tools support up to 500 words at a time. Select a shorter passage.");
+      return;
+    }
+    if (action === "custom-prompt" && (!prompt || !prompt.trim())) {
+      setError("Enter a custom instruction before running Custom Request.");
+      return;
+    }
+    setError(null);
+    setLocalInsufficient(null);
+    setQuotingAi(true);
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) throw new Error("Please sign in again before using AI tools.");
+      const response = await fetch("/api/credits/quote", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          operation: "highlight-edit",
+          projectId,
+          chapterKey: selection.sectionKey,
+          highlightAction: action,
+          wordCount: selectedWordCount,
+          ...(action === "custom-prompt" && prompt ? { prompt: prompt.trim() } : {}),
+        }),
+      });
+      const quote = await readApiResponse<OperationQuote>(
+        response,
+        "We couldn't calculate the AI edit cost. Please try again."
+      );
+      setPendingAi({
+        quote: { ...quote, action: `${label} · ${selectedWordCount} words` },
+        action,
+        label,
+        prompt: action === "custom-prompt" && prompt ? prompt.trim() : null,
+        selection,
+      });
+    } catch (quoteError) {
+      setError(quoteError instanceof Error ? quoteError.message : "Unable to calculate credit cost.");
+    } finally {
+      setQuotingAi(false);
+    }
+  };
+
+  const handleConfirmAi = async () => {
+    if (!pendingAi || runningAi) return;
+    setRunningAi(true);
+    setError(null);
+    setLocalInsufficient(null);
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) throw new Error("Please sign in again before using AI tools.");
+      const response = await fetch("/api/ai/highlight", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+          "Idempotency-Key": crypto.randomUUID(),
+        },
+        body: JSON.stringify({
+          projectId,
+          sectionKey: pendingAi.selection.sectionKey,
+          selectedText: pendingAi.selection.text,
+          action: pendingAi.action,
+          expectedCredits: pendingAi.quote.requiredCredits,
+          ...(pendingAi.action === "custom-prompt" && pendingAi.prompt
+            ? { prompt: pendingAi.prompt }
+            : {}),
+        }),
+      });
+      const data = (await readApiBody(response)) || {};
+      if (data.code === "TERMS_REQUIRED") {
+        setPendingAi(null);
+        onTermsRequired?.();
+        return;
+      }
+      if (response.status === 402) {
+        setPendingAi(null);
+        setLocalInsufficient({
+          required: pendingAi.quote.requiredCredits,
+          available: typeof data.availableCredits === "number"
+            ? data.availableCredits
+            : (creditBalance ?? pendingAi.quote.currentBalance),
+        });
+        return;
+      }
+      if (!response.ok) {
+        throw new Error(
+          typeof data.error === "string"
+            ? data.error
+            : `We couldn't complete this AI edit (HTTP ${response.status}).`
+        );
+      }
+      if (typeof data.creditBalance === "number") {
+        onBalanceChanged?.(data.creditBalance);
+      }
+      if (typeof data.replacement !== "string" || !data.replacement.trim()) {
+        throw new Error("The AI did not return a valid replacement.");
+      }
+      setAiProposal({
+        label: pendingAi.label,
+        sectionKey: pendingAi.selection.sectionKey,
+        from: pendingAi.selection.from,
+        to: pendingAi.selection.to,
+        original: pendingAi.selection.text,
+        replacement: data.replacement,
+      });
+      setPendingAi(null);
+      setStatusMessage(`${pendingAi.label} ready to apply`);
+    } catch (aiError) {
+      setPendingAi(null);
+      setError(aiError instanceof Error ? aiError.message : "Unable to run AI edit.");
+    } finally {
+      setRunningAi(false);
+    }
+  };
+
+  const handleApplyProposal = () => {
+    if (!aiProposal) return;
+    const targetEditor = editorsRef.current.get(aiProposal.sectionKey);
+    if (!targetEditor) {
+      setError("Could not find the target section editor.");
+      return;
+    }
+    targetEditor
+      .chain()
+      .focus()
+      .insertContentAt({ from: aiProposal.from, to: aiProposal.to }, aiProposal.replacement)
+      .run();
+    setDirtyKeys((prev) => ({ ...prev, [aiProposal.sectionKey]: true }));
+    setSectionWords((prev) => ({
+      ...prev,
+      [aiProposal.sectionKey]: countWords(targetEditor.getText()),
+    }));
+    setStatusMessage(`${aiProposal.label} applied (unsaved)`);
+    setAiProposal(null);
+    setSelection(null);
   };
 
   const handleClose = () => {
-    if (saving) return;
+    if (saving || runningAi) return;
     if (dirtyCount > 0) {
       const shouldClose = window.confirm(
         `You have ${dirtyCount} unsaved ${dirtyCount === 1 ? "section" : "sections"}. Close without saving?`
@@ -546,34 +963,35 @@ export default function FullDocumentEditor({
     onClose();
   };
 
-  const isInTable = Boolean(editor?.isActive("table"));
+  const isInTable = Boolean(activeEditor?.isActive("table"));
 
   return (
     <div className="fixed inset-0 z-[120] flex flex-col bg-gray-100 text-gray-900">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-gray-200 bg-white px-4 py-2.5 shadow-sm">
-        <div className="flex min-w-0 items-center gap-3">
+      {/* Compact top title bar */}
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-gray-200 bg-white px-3 py-1.5 shadow-sm">
+        <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
             onClick={() => setSidebarOpen((open) => !open)}
-            className="rounded border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-bold text-gray-700 hover:bg-gray-50"
+            className="rounded border border-gray-300 bg-white px-2 py-1 text-[11px] font-bold text-gray-700 hover:bg-gray-50"
             aria-label={sidebarOpen ? "Hide document outline" : "Show document outline"}
           >
             {sidebarOpen ? "Hide Outline" : "Outline"}
           </button>
           <div className="min-w-0">
-            <p className="truncate text-sm font-black text-gray-900">
+            <p className="truncate text-xs font-black text-gray-900">
               {projectTitle || "Full Document Studio"}
             </p>
-            <p className="truncate text-[11px] text-gray-500">
-              {activeSection?.label || "Select a section"} · {totalWords.toLocaleString()} total words · ~{totalPages} pages
+            <p className="truncate text-[10px] text-gray-500">
+              {activeSection?.label || "Full Document"} · {totalWords.toLocaleString()} words · ~{totalPages} pages
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <span
             role="status"
-            className={`min-w-[8rem] text-right text-xs font-semibold tabular-nums ${
+            className={`hidden min-w-[7rem] text-right text-[11px] font-semibold tabular-nums sm:inline ${
               error
                 ? "text-red-700"
                 : dirtyCount > 0
@@ -586,68 +1004,108 @@ export default function FullDocumentEditor({
               : statusMessage
                 ? statusMessage
                 : dirtyCount > 0
-                  ? `${dirtyCount} unsaved ${dirtyCount === 1 ? "section" : "sections"}`
-                  : "All sections saved"}
+                  ? `${dirtyCount} unsaved`
+                  : "All saved"}
           </span>
 
           <button
             type="button"
             onClick={() => void handleSaveActive()}
-            disabled={!editor || loadingSection || saving || !dirtyKeys[activeKey]}
-            className="rounded-lg border border-gray-300 bg-white px-3.5 py-2 text-xs font-bold text-gray-900 hover:bg-gray-50 disabled:opacity-40"
+            disabled={!activeEditor || saving || !dirtyKeys[activeKey]}
+            className="rounded-md border border-gray-300 bg-white px-2.5 py-1 text-[11px] font-bold text-gray-900 hover:bg-gray-50 disabled:opacity-40"
           >
             Save section
           </button>
           <button
             type="button"
             onClick={() => void handleSaveAll()}
-            disabled={!editor || loadingSection || saving || dirtyCount === 0}
-            className="rounded-lg bg-black px-3.5 py-2 text-xs font-bold text-white hover:bg-gray-800 disabled:bg-gray-300"
+            disabled={saving || dirtyCount === 0}
+            className="rounded-md bg-black px-2.5 py-1 text-[11px] font-bold text-white hover:bg-gray-800 disabled:bg-gray-300"
           >
             {saving ? "Saving..." : `Save all${dirtyCount > 0 ? ` (${dirtyCount})` : ""}`}
           </button>
           <button
             type="button"
             onClick={onExport}
-            className="rounded-lg bg-[#d97706] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#b45309]"
+            className="rounded-md bg-[#d97706] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#b45309]"
           >
             Export
           </button>
           <button
             type="button"
             onClick={handleClose}
-            className="rounded-lg border border-gray-200 px-3 py-2 text-xs font-bold text-gray-600 hover:border-red-300 hover:text-red-700"
+            className="rounded-md border border-gray-200 px-2 py-1 text-[11px] font-bold text-gray-600 hover:border-red-300 hover:text-red-700"
           >
             Close ✕
           </button>
         </div>
       </header>
 
-      {editor && (
-        <div className="shrink-0 border-b border-gray-200 bg-white px-3 py-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button type="button" disabled={loadingSection || saving || !editor.can().undo()} onClick={() => editor.chain().focus().undo().run()} className="editor-tool" title="Undo (Ctrl+Z)">Undo</button>
-            <button type="button" disabled={loadingSection || saving || !editor.can().redo()} onClick={() => editor.chain().focus().redo().run()} className="editor-tool" title="Redo (Ctrl+Y)">Redo</button>
-            <span className="mx-1 h-4 w-px bg-gray-200" aria-hidden="true" />
+      {/* Microsoft Word-style collapsible Ribbon Tab strip */}
+      <div className="shrink-0 border-b border-gray-200 bg-white">
+        <div className="flex items-center justify-between gap-2 px-3">
+          <div className="flex items-center gap-0.5" role="tablist" aria-label="Editor ribbon tabs">
+            {(
+              [
+                { id: "formatting", label: "Formatting" },
+                { id: "tools", label: "Tools" },
+                { id: "ai", label: "AI Tools" },
+              ] as const
+            ).map((tab) => {
+              const selected = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => toggleTab(tab.id)}
+                  className={`relative px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                    selected
+                      ? tab.id === "ai"
+                        ? "border-b-2 border-[#d97706] text-[#b45309] bg-amber-50/60"
+                        : "border-b-2 border-black text-black bg-gray-50"
+                      : "border-b-2 border-transparent text-gray-600 hover:bg-gray-50 hover:text-gray-900"
+                  }`}
+                >
+                  {tab.label}
+                  {tab.id === "ai" && selectedWordCount > 0 && (
+                    <span className="ml-1.5 rounded-full bg-amber-200 px-1.5 py-0.5 text-[9px] font-black text-amber-950">
+                      {selectedWordCount}w
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
 
-            <button type="button" onClick={() => editor.chain().focus().toggleBold().run()} className={`editor-tool font-bold ${editor.isActive("bold") ? "border-black bg-gray-900 text-white hover:bg-gray-800" : ""}`}>B</button>
-            <button type="button" onClick={() => editor.chain().focus().toggleItalic().run()} className={`editor-tool italic ${editor.isActive("italic") ? "border-black bg-gray-900 text-white hover:bg-gray-800" : ""}`}>I</button>
-            <button type="button" onClick={() => editor.chain().focus().toggleUnderline().run()} className={`editor-tool underline ${editor.isActive("underline") ? "border-black bg-gray-900 text-white hover:bg-gray-800" : ""}`}>U</button>
-            <button type="button" onClick={() => editor.chain().focus().toggleStrike().run()} className={`editor-tool line-through ${editor.isActive("strike") ? "border-black bg-gray-900 text-white hover:bg-gray-800" : ""}`}>S</button>
-            <button type="button" onClick={() => editor.chain().focus().unsetAllMarks().clearNodes().run()} className="editor-tool" title="Clear formatting">Clear</button>
-            <span className="mx-1 h-4 w-px bg-gray-200" aria-hidden="true" />
+          <div className="flex items-center gap-2 text-[10px] text-gray-500">
+            {creditBalance !== null && (
+              <span className="font-bold text-gray-700 tabular-nums">
+                {creditBalance} credits
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setActiveTab((curr) => (curr ? null : "formatting"))}
+              className="rounded px-1.5 py-0.5 text-[10px] font-semibold text-gray-500 hover:bg-gray-100 hover:text-gray-800"
+              title={activeTab ? "Collapse ribbon" : "Expand ribbon"}
+            >
+              {activeTab ? "▲ Hide" : "▼ Show"}
+            </button>
+          </div>
+        </div>
 
-            <button type="button" onClick={() => editor.chain().focus().setParagraph().run()} className={`editor-tool ${editor.isActive("paragraph") ? "border-black bg-gray-100 font-bold" : ""}`}>P</button>
-            <button type="button" onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()} className={`editor-tool ${editor.isActive("heading", { level: 1 }) ? "border-black bg-gray-100 font-bold" : ""}`}>H1</button>
-            <button type="button" onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()} className={`editor-tool ${editor.isActive("heading", { level: 2 }) ? "border-black bg-gray-100 font-bold" : ""}`}>H2</button>
-            <button type="button" onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()} className={`editor-tool ${editor.isActive("heading", { level: 3 }) ? "border-black bg-gray-100 font-bold" : ""}`}>H3</button>
-            <span className="mx-1 h-4 w-px bg-gray-200" aria-hidden="true" />
-
+        {/* Formatting Tab Panel */}
+        {activeTab === "formatting" && (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-gray-100 bg-gray-50/70 px-3 py-1.5">
             <select
               value={fontFamily}
               onChange={(event) => {
                 setFontFamily(event.target.value);
-                if (event.target.value) editor.chain().focus().setFontFamily(event.target.value).run();
+                if (event.target.value && activeEditor) {
+                  activeEditor.chain().focus().setFontFamily(event.target.value).run();
+                }
               }}
               aria-label="Font family"
               className="rounded border border-gray-300 bg-white px-2 py-1 text-xs"
@@ -663,7 +1121,7 @@ export default function FullDocumentEditor({
               value={fontSize}
               onChange={(event) => {
                 setFontSize(event.target.value);
-                editor.chain().focus().setMark("textStyle", { fontSize: event.target.value || null }).run();
+                activeEditor?.chain().focus().setMark("textStyle", { fontSize: event.target.value || null }).run();
               }}
               aria-label="Font size"
               className="rounded border border-gray-300 bg-white px-2 py-1 text-xs"
@@ -673,15 +1131,73 @@ export default function FullDocumentEditor({
                 <option key={size} value={`${size}pt`}>{size} pt</option>
               ))}
             </select>
-            <span className="mx-1 h-4 w-px bg-gray-200" aria-hidden="true" />
+            <span className="mx-0.5 h-4 w-px bg-gray-200" aria-hidden="true" />
 
-            <button type="button" onClick={() => editor.chain().focus().toggleBulletList().run()} className={`editor-tool ${editor.isActive("bulletList") ? "border-black bg-gray-100 font-bold" : ""}`}>Bullets</button>
-            <button type="button" onClick={() => editor.chain().focus().toggleOrderedList().run()} className={`editor-tool ${editor.isActive("orderedList") ? "border-black bg-gray-100 font-bold" : ""}`}>Numbered</button>
-            <button type="button" onClick={() => editor.chain().focus().toggleBlockquote().run()} className={`editor-tool ${editor.isActive("blockquote") ? "border-black bg-gray-100 font-bold" : ""}`}>Quote</button>
-            <button type="button" onClick={() => editor.chain().focus().setTextAlign("left").run()} className="editor-tool">Left</button>
-            <button type="button" onClick={() => editor.chain().focus().setTextAlign("center").run()} className="editor-tool">Center</button>
-            <button type="button" onClick={() => editor.chain().focus().setTextAlign("right").run()} className="editor-tool">Right</button>
-            <button type="button" onClick={() => editor.chain().focus().setTextAlign("justify").run()} className="editor-tool">Justify</button>
+            <button
+              type="button"
+              onClick={() => {
+                activeEditor?.chain().focus().toggleBold().run();
+                setToolbarTick((t) => t + 1);
+              }}
+              className={`editor-tool font-bold ${activeEditor?.isActive("bold") ? "border-black bg-gray-900 text-white hover:bg-gray-800" : ""}`}
+            >
+              B
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                activeEditor?.chain().focus().toggleItalic().run();
+                setToolbarTick((t) => t + 1);
+              }}
+              className={`editor-tool italic ${activeEditor?.isActive("italic") ? "border-black bg-gray-900 text-white hover:bg-gray-800" : ""}`}
+            >
+              I
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                activeEditor?.chain().focus().toggleUnderline().run();
+                setToolbarTick((t) => t + 1);
+              }}
+              className={`editor-tool underline ${activeEditor?.isActive("underline") ? "border-black bg-gray-900 text-white hover:bg-gray-800" : ""}`}
+            >
+              U
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                activeEditor?.chain().focus().toggleStrike().run();
+                setToolbarTick((t) => t + 1);
+              }}
+              className={`editor-tool line-through ${activeEditor?.isActive("strike") ? "border-black bg-gray-900 text-white hover:bg-gray-800" : ""}`}
+            >
+              S
+            </button>
+            <button
+              type="button"
+              onClick={() => activeEditor?.chain().focus().unsetAllMarks().clearNodes().run()}
+              className="editor-tool"
+              title="Clear formatting"
+            >
+              Clear
+            </button>
+            <span className="mx-0.5 h-4 w-px bg-gray-200" aria-hidden="true" />
+
+            <button type="button" onClick={() => activeEditor?.chain().focus().setParagraph().run()} className={`editor-tool ${activeEditor?.isActive("paragraph") ? "border-black bg-gray-200 font-bold" : ""}`}>P</button>
+            <button type="button" onClick={() => activeEditor?.chain().focus().toggleHeading({ level: 1 }).run()} className={`editor-tool ${activeEditor?.isActive("heading", { level: 1 }) ? "border-black bg-gray-200 font-bold" : ""}`}>H1</button>
+            <button type="button" onClick={() => activeEditor?.chain().focus().toggleHeading({ level: 2 }).run()} className={`editor-tool ${activeEditor?.isActive("heading", { level: 2 }) ? "border-black bg-gray-200 font-bold" : ""}`}>H2</button>
+            <button type="button" onClick={() => activeEditor?.chain().focus().toggleHeading({ level: 3 }).run()} className={`editor-tool ${activeEditor?.isActive("heading", { level: 3 }) ? "border-black bg-gray-200 font-bold" : ""}`}>H3</button>
+            <span className="mx-0.5 h-4 w-px bg-gray-200" aria-hidden="true" />
+
+            <button type="button" onClick={() => activeEditor?.chain().focus().toggleBulletList().run()} className={`editor-tool ${activeEditor?.isActive("bulletList") ? "border-black bg-gray-200 font-bold" : ""}`}>Bullets</button>
+            <button type="button" onClick={() => activeEditor?.chain().focus().toggleOrderedList().run()} className={`editor-tool ${activeEditor?.isActive("orderedList") ? "border-black bg-gray-200 font-bold" : ""}`}>Numbered</button>
+            <button type="button" onClick={() => activeEditor?.chain().focus().toggleBlockquote().run()} className={`editor-tool ${activeEditor?.isActive("blockquote") ? "border-black bg-gray-200 font-bold" : ""}`}>Quote</button>
+            <span className="mx-0.5 h-4 w-px bg-gray-200" aria-hidden="true" />
+
+            <button type="button" onClick={() => activeEditor?.chain().focus().setTextAlign("left").run()} className={`editor-tool ${activeEditor?.isActive({ textAlign: "left" }) ? "border-black bg-gray-200 font-bold" : ""}`}>Left</button>
+            <button type="button" onClick={() => activeEditor?.chain().focus().setTextAlign("center").run()} className={`editor-tool ${activeEditor?.isActive({ textAlign: "center" }) ? "border-black bg-gray-200 font-bold" : ""}`}>Center</button>
+            <button type="button" onClick={() => activeEditor?.chain().focus().setTextAlign("right").run()} className={`editor-tool ${activeEditor?.isActive({ textAlign: "right" }) ? "border-black bg-gray-200 font-bold" : ""}`}>Right</button>
+            <button type="button" onClick={() => activeEditor?.chain().focus().setTextAlign("justify").run()} className={`editor-tool ${activeEditor?.isActive({ textAlign: "justify" }) ? "border-black bg-gray-200 font-bold" : ""}`}>Justify</button>
 
             <select
               value={lineSpacing}
@@ -714,138 +1230,296 @@ export default function FullDocumentEditor({
               <option value="1.5">1.5 in</option>
               <option value="2">2 in</option>
             </select>
-            <span className="mx-1 h-4 w-px bg-gray-200" aria-hidden="true" />
+          </div>
+        )}
 
-            <button type="button" onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} className="editor-tool">+ Table</button>
-            {isInTable && (
-              <>
-                <button type="button" onClick={() => editor.chain().focus().addRowAfter().run()} className="editor-tool">+ Row</button>
-                <button type="button" onClick={() => editor.chain().focus().deleteRow().run()} className="editor-tool">− Row</button>
-                <button type="button" onClick={() => editor.chain().focus().addColumnAfter().run()} className="editor-tool">+ Col</button>
-                <button type="button" onClick={() => editor.chain().focus().deleteColumn().run()} className="editor-tool">− Col</button>
-                <button type="button" onClick={() => editor.chain().focus().deleteTable().run()} className="editor-tool text-red-700">Del Table</button>
-              </>
-            )}
-            <select
-              defaultValue=""
-              onChange={(event) => {
-                if (isEditorShape(event.target.value)) insertShape(event.target.value);
-                event.target.value = "";
-              }}
-              aria-label="Insert shape"
-              className="rounded border border-gray-300 bg-white px-2 py-1 text-xs"
-            >
-              <option value="">Shape</option>
-              <option value="rectangle">Rectangle</option>
-              <option value="ellipse">Oval</option>
-              <option value="line">Line</option>
-              <option value="arrow">Arrow</option>
-            </select>
-            <button type="button" onClick={() => editor.chain().focus().setHorizontalRule().run()} className="editor-tool">Divider</button>
-            <button type="button" onClick={() => editor.chain().focus().insertContent({ type: "pageBreak" }).run()} className="editor-tool">Page break</button>
-            <button type="button" onClick={() => setShowFindReplace((open) => !open)} className={`editor-tool ${showFindReplace ? "border-black bg-gray-100 font-bold" : ""}`}>Find</button>
-            <button type="button" onClick={() => setShowHeaderFooter((open) => !open)} className={`editor-tool ${showHeaderFooter ? "border-black bg-gray-100 font-bold" : ""}`}>Header/Footer</button>
+        {/* Tools Tab Panel */}
+        {activeTab === "tools" && (
+          <div className="border-t border-gray-100 bg-gray-50/70 px-3 py-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button type="button" disabled={saving || !activeEditor?.can().undo()} onClick={() => activeEditor?.chain().focus().undo().run()} className="editor-tool" title="Undo (Ctrl+Z)">Undo</button>
+              <button type="button" disabled={saving || !activeEditor?.can().redo()} onClick={() => activeEditor?.chain().focus().redo().run()} className="editor-tool" title="Redo (Ctrl+Y)">Redo</button>
+              <span className="mx-0.5 h-4 w-px bg-gray-200" aria-hidden="true" />
 
-            <div className="ml-auto flex items-center gap-1.5">
-              <input
-                type="url"
-                value={imageUrl}
-                onChange={(event) => setImageUrl(event.target.value)}
-                placeholder="Firebase image URL"
-                aria-label="Firebase image URL"
-                className="w-36 rounded border border-gray-300 px-2 py-1 text-xs"
-              />
-              <button type="button" disabled={!imageUrl.trim()} onClick={addImage} className="editor-tool">Add image</button>
+              <button type="button" onClick={() => activeEditor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} className="editor-tool">+ Table</button>
+              {isInTable && (
+                <>
+                  <button type="button" onClick={() => activeEditor?.chain().focus().addRowAfter().run()} className="editor-tool">+ Row</button>
+                  <button type="button" onClick={() => activeEditor?.chain().focus().deleteRow().run()} className="editor-tool">− Row</button>
+                  <button type="button" onClick={() => activeEditor?.chain().focus().addColumnAfter().run()} className="editor-tool">+ Col</button>
+                  <button type="button" onClick={() => activeEditor?.chain().focus().deleteColumn().run()} className="editor-tool">− Col</button>
+                  <button type="button" onClick={() => activeEditor?.chain().focus().deleteTable().run()} className="editor-tool text-red-700">Del Table</button>
+                </>
+              )}
               <select
-                value={String(zoom)}
-                onChange={(event) => setZoom(Number(event.target.value))}
-                aria-label="Zoom level"
+                defaultValue=""
+                onChange={(event) => {
+                  if (isEditorShape(event.target.value)) insertShape(event.target.value);
+                  event.target.value = "";
+                }}
+                aria-label="Insert shape"
                 className="rounded border border-gray-300 bg-white px-2 py-1 text-xs"
               >
-                <option value="85">85%</option>
-                <option value="100">100%</option>
-                <option value="115">115%</option>
-                <option value="125">125%</option>
+                <option value="">Shape</option>
+                <option value="rectangle">Rectangle</option>
+                <option value="ellipse">Oval</option>
+                <option value="line">Line</option>
+                <option value="arrow">Arrow</option>
               </select>
+              <button type="button" onClick={() => activeEditor?.chain().focus().setHorizontalRule().run()} className="editor-tool">Divider</button>
+              <button type="button" onClick={() => activeEditor?.chain().focus().insertContent({ type: "pageBreak" }).run()} className="editor-tool">Page break</button>
+              <button type="button" onClick={() => setShowFindReplace((open) => !open)} className={`editor-tool ${showFindReplace ? "border-black bg-gray-200 font-bold" : ""}`}>Find & Replace</button>
+              <button type="button" onClick={() => setShowHeaderFooter((open) => !open)} className={`editor-tool ${showHeaderFooter ? "border-black bg-gray-200 font-bold" : ""}`}>Header / Footer</button>
+
+              <div className="ml-auto flex items-center gap-1.5">
+                <input
+                  type="url"
+                  value={imageUrl}
+                  onChange={(event) => setImageUrl(event.target.value)}
+                  placeholder="HTTPS image URL"
+                  aria-label="Image URL"
+                  className="w-36 rounded border border-gray-300 bg-white px-2 py-1 text-xs"
+                />
+                <button type="button" disabled={!imageUrl.trim()} onClick={addImage} className="editor-tool">Add image</button>
+                <select
+                  value={String(zoom)}
+                  onChange={(event) => setZoom(Number(event.target.value))}
+                  aria-label="Zoom level"
+                  className="rounded border border-gray-300 bg-white px-2 py-1 text-xs"
+                >
+                  <option value="85">85%</option>
+                  <option value="100">100%</option>
+                  <option value="115">115%</option>
+                  <option value="125">125%</option>
+                </select>
+              </div>
+            </div>
+
+            {showFindReplace && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-gray-200 pt-2">
+                <input
+                  type="text"
+                  value={findQuery}
+                  onChange={(event) => {
+                    setFindQuery(event.target.value);
+                    setFindNotice(null);
+                  }}
+                  placeholder="Find across document..."
+                  className="w-48 rounded border border-gray-300 bg-white px-2.5 py-1 text-xs"
+                />
+                <input
+                  type="text"
+                  value={replaceQuery}
+                  onChange={(event) => setReplaceQuery(event.target.value)}
+                  placeholder="Replace with..."
+                  className="w-48 rounded border border-gray-300 bg-white px-2.5 py-1 text-xs"
+                />
+                <label className="flex items-center gap-1 text-xs text-gray-600">
+                  <input type="checkbox" checked={matchCase} onChange={(event) => setMatchCase(event.target.checked)} />
+                  Match case
+                </label>
+                <button type="button" disabled={!findQuery} onClick={handleReplaceAll} className="editor-tool font-bold">
+                  Replace all
+                </button>
+                {findNotice && <span className="text-xs text-gray-600">{findNotice}</span>}
+              </div>
+            )}
+
+            {showHeaderFooter && (
+              <div className="mt-2 grid gap-3 border-t border-gray-200 pt-2 sm:grid-cols-2">
+                <label className="text-xs font-semibold text-gray-700">
+                  Running header
+                  <input
+                    type="text"
+                    maxLength={160}
+                    value={documentSettings.headerText}
+                    onChange={(event) => {
+                      setDocumentSettings((current) => ({ ...current, headerText: event.target.value }));
+                      if (activeKey) setDirtyKeys((prev) => ({ ...prev, [activeKey]: true }));
+                    }}
+                    className="mt-1 w-full rounded border border-gray-300 bg-white px-2 py-1 text-xs font-normal"
+                  />
+                </label>
+                <label className="text-xs font-semibold text-gray-700">
+                  Running footer
+                  <input
+                    type="text"
+                    maxLength={160}
+                    value={documentSettings.footerText}
+                    onChange={(event) => {
+                      setDocumentSettings((current) => ({ ...current, footerText: event.target.value }));
+                      if (activeKey) setDirtyKeys((prev) => ({ ...prev, [activeKey]: true }));
+                    }}
+                    className="mt-1 w-full rounded border border-gray-300 bg-white px-2 py-1 text-xs font-normal"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* AI Tools Tab Panel */}
+        {activeTab === "ai" && (
+          <div className="border-t border-amber-100 bg-amber-50/40 px-3 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {AI_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={quotingAi || runningAi || !selection || selectedWordCount > 500}
+                    onClick={() => void handleRequestAi(preset.action, preset.label, preset.prompt)}
+                    title={`${preset.description} (${preset.credits} credits)`}
+                    className="rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-bold text-gray-900 shadow-sm hover:border-[#d97706] hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {preset.label}
+                    <span className="ml-1 text-[10px] font-semibold text-[#b45309]">
+                      {preset.credits} cr
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2 text-[11px]">
+                {selection ? (
+                  <span
+                    className={`rounded-full px-2 py-0.5 font-semibold ${
+                      selectedWordCount > 500
+                        ? "bg-red-100 text-red-800"
+                        : "bg-amber-100 text-amber-900"
+                    }`}
+                  >
+                    {selectedWordCount} / 500 words selected
+                  </span>
+                ) : (
+                  <span className="text-gray-500">Highlight text in any section to enable AI tools</span>
+                )}
+                {onPurchaseCredits && (
+                  <button
+                    type="button"
+                    onClick={onPurchaseCredits}
+                    className="rounded-md bg-[#d97706] px-2 py-0.5 text-[10px] font-bold text-white hover:bg-[#b45309]"
+                  >
+                    Buy credits
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                maxLength={1000}
+                value={customAiPrompt}
+                onChange={(event) => setCustomAiPrompt(event.target.value)}
+                placeholder="Custom AI request (e.g., Make this sound more confident, add a transition sentence...)"
+                className="min-w-[260px] flex-1 rounded-md border border-amber-300 bg-white px-2.5 py-1 text-xs focus:border-[#d97706] focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={
+                  quotingAi ||
+                  runningAi ||
+                  !selection ||
+                  selectedWordCount > 500 ||
+                  !customAiPrompt.trim()
+                }
+                onClick={() => void handleRequestAi("custom-prompt", "Custom Request", customAiPrompt)}
+                className="rounded-md bg-black px-3 py-1 text-xs font-bold text-white hover:bg-gray-800 disabled:bg-gray-300"
+              >
+                {quotingAi ? "Checking..." : runningAi ? "Running..." : `Run custom (${OPERATION_TARIFFS.customHighlightPrompt} cr)`}
+              </button>
             </div>
           </div>
+        )}
+      </div>
 
-          {showFindReplace && (
-            <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-gray-100 pt-2">
-              <input
-                type="text"
-                value={findQuery}
-                onChange={(event) => {
-                  setFindQuery(event.target.value);
-                  setFindNotice(null);
+      {/* Inline AI Suggestion Review Bar */}
+      {aiProposal && (
+        <div className="shrink-0 border-b border-amber-300 bg-amber-50 px-4 py-3">
+          <div className="mx-auto max-w-4xl">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-black text-amber-950">
+                {aiProposal.label} suggestion ready
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAiProposal(null)}
+                  className="rounded border border-gray-300 bg-white px-2.5 py-1 text-xs font-bold text-gray-700 hover:bg-gray-50"
+                >
+                  Discard
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApplyProposal}
+                  className="rounded bg-[#d97706] px-3 py-1 text-xs font-bold text-white hover:bg-[#b45309]"
+                >
+                  Apply to document
+                </button>
+              </div>
+            </div>
+            <div className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
+              <div className="rounded border border-gray-200 bg-white p-2 text-gray-600 line-clamp-4">
+                <span className="mb-1 block text-[10px] font-bold uppercase text-gray-400">Original</span>
+                {aiProposal.original}
+              </div>
+              <div className="rounded border border-amber-300 bg-white p-2 text-gray-900 line-clamp-4">
+                <span className="mb-1 block text-[10px] font-bold uppercase text-[#b45309]">Suggested</span>
+                {aiProposal.replacement}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Insufficient Credits Banner */}
+      {localInsufficient && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-300 bg-amber-100 px-4 py-2 text-xs text-amber-950">
+          <span>
+            Not enough credits for this AI edit. Required: <strong>{localInsufficient.required}</strong> · Available: <strong>{localInsufficient.available}</strong>
+          </span>
+          <div className="flex items-center gap-2">
+            {onPurchaseCredits && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLocalInsufficient(null);
+                  onPurchaseCredits();
                 }}
-                placeholder="Find in section..."
-                className="w-44 rounded border border-gray-300 px-2.5 py-1 text-xs"
-              />
-              <input
-                type="text"
-                value={replaceQuery}
-                onChange={(event) => setReplaceQuery(event.target.value)}
-                placeholder="Replace with..."
-                className="w-44 rounded border border-gray-300 px-2.5 py-1 text-xs"
-              />
-              <label className="flex items-center gap-1 text-xs text-gray-600">
-                <input type="checkbox" checked={matchCase} onChange={(event) => setMatchCase(event.target.checked)} />
-                Match case
-              </label>
-              <button type="button" disabled={!findQuery} onClick={handleReplaceAll} className="editor-tool font-bold">
-                Replace all
+                className="rounded bg-[#d97706] px-2.5 py-1 font-bold text-white hover:bg-[#b45309]"
+              >
+                Purchase credits
               </button>
-              {findNotice && <span className="text-xs text-gray-600">{findNotice}</span>}
-            </div>
-          )}
-
-          {showHeaderFooter && (
-            <div className="mt-2 grid gap-3 border-t border-gray-100 pt-2 sm:grid-cols-2">
-              <label className="text-xs font-semibold text-gray-700">
-                Running header
-                <input
-                  type="text"
-                  maxLength={160}
-                  value={documentSettings.headerText}
-                  onChange={(event) => {
-                    setDocumentSettings((current) => ({ ...current, headerText: event.target.value }));
-                    if (activeKey) setDirtyKeys((prev) => ({ ...prev, [activeKey]: true }));
-                  }}
-                  className="mt-1 w-full rounded border border-gray-300 px-2 py-1 text-xs font-normal"
-                />
-              </label>
-              <label className="text-xs font-semibold text-gray-700">
-                Running footer
-                <input
-                  type="text"
-                  maxLength={160}
-                  value={documentSettings.footerText}
-                  onChange={(event) => {
-                    setDocumentSettings((current) => ({ ...current, footerText: event.target.value }));
-                    if (activeKey) setDirtyKeys((prev) => ({ ...prev, [activeKey]: true }));
-                  }}
-                  className="mt-1 w-full rounded border border-gray-300 px-2 py-1 text-xs font-normal"
-                />
-              </label>
-            </div>
-          )}
+            )}
+            <button
+              type="button"
+              onClick={() => setLocalInsufficient(null)}
+              className="rounded border border-amber-400 bg-white px-2.5 py-1 font-bold text-amber-900 hover:bg-amber-50"
+            >
+              Okay
+            </button>
+          </div>
         </div>
       )}
 
       {error && (
-        <div role="alert" className="shrink-0 border-b border-red-200 bg-red-50 px-4 py-2 text-xs font-semibold text-red-800">
-          {error}
+        <div role="alert" className="flex shrink-0 items-center justify-between border-b border-red-200 bg-red-50 px-4 py-1.5 text-xs font-semibold text-red-800">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="ml-3 font-bold text-red-600 hover:text-red-900">
+            ✕
+          </button>
         </div>
       )}
 
+      {/* Main layout: Outline (scroll-to-section) + Continuous Whole Document */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {sidebarOpen && (
-          <aside className="flex w-64 shrink-0 flex-col border-r border-gray-200 bg-white">
-            <div className="border-b border-gray-100 px-4 py-3">
-              <p className="text-[11px] font-bold uppercase tracking-widest text-gray-500">Document Outline</p>
-              <p className="mt-0.5 text-xs text-gray-600">
-                {sections.length} {sections.length === 1 ? "section" : "sections"} · manual save only
+          <aside className="flex w-60 shrink-0 flex-col border-r border-gray-200 bg-white">
+            <div className="border-b border-gray-100 px-3 py-2.5">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-gray-500">Document Outline</p>
+              <p className="mt-0.5 text-[11px] text-gray-500">
+                Click any section to jump there
               </p>
             </div>
             <nav className="flex-1 overflow-y-auto p-2">
@@ -856,8 +1530,8 @@ export default function FullDocumentEditor({
                   <button
                     key={section.key}
                     type="button"
-                    onClick={() => setActiveKey(section.key)}
-                    className={`mb-1 flex w-full items-start justify-between gap-2 rounded-lg px-3 py-2.5 text-left transition-colors ${
+                    onClick={() => scrollToSection(section.key)}
+                    className={`mb-1 flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
                       isActive
                         ? "bg-amber-50 text-amber-950 ring-1 ring-amber-400"
                         : "text-gray-700 hover:bg-gray-50"
@@ -867,7 +1541,7 @@ export default function FullDocumentEditor({
                       <span className="block truncate text-xs font-bold">
                         {index + 1}. {section.label}
                       </span>
-                      <span className="mt-0.5 block text-[11px] text-gray-500 tabular-nums">
+                      <span className="mt-0.5 block text-[10px] text-gray-500 tabular-nums">
                         {(sectionWords[section.key] ?? 0).toLocaleString()} words
                       </span>
                     </div>
@@ -881,14 +1555,14 @@ export default function FullDocumentEditor({
                 );
               })}
             </nav>
-            <div className="border-t border-gray-100 bg-gray-50 px-4 py-3 text-[11px] text-gray-600">
+            <div className="border-t border-gray-100 bg-gray-50 px-3 py-2 text-[10px] text-gray-600">
               <p className="font-bold text-gray-800">Shortcuts</p>
               <p className="mt-0.5">Ctrl+S: Save section · Ctrl+F: Find</p>
             </div>
           </aside>
         )}
 
-        <main className="flex-1 overflow-y-auto bg-gray-200 p-4 sm:p-8">
+        <main ref={scrollContainerRef} className="flex-1 overflow-y-auto bg-gray-200 p-4 sm:p-8">
           <div
             className="mx-auto bg-white shadow-lg ring-1 ring-gray-300"
             style={{
@@ -902,21 +1576,31 @@ export default function FullDocumentEditor({
             }}
           >
             {documentSettings.headerText && (
-              <div className="mb-4 border-b border-gray-200 pb-2 text-center text-xs text-gray-500">
+              <div className="mb-6 border-b border-gray-200 pb-2 text-center text-xs text-gray-500">
                 {documentSettings.headerText}
               </div>
             )}
 
-            {loadingSection ? (
-              <div className="flex h-64 items-center justify-center text-sm text-gray-500">
-                Loading section content...
-              </div>
-            ) : (
-              <EditorContent editor={editor} />
-            )}
+            {sections.map((section, index) => (
+              <SectionEditorBlock
+                key={section.key}
+                projectId={projectId}
+                section={section}
+                index={index}
+                isActive={section.key === activeKey}
+                isDirty={Boolean(dirtyKeys[section.key])}
+                isLoadingSettings={!settingsLoaded && index === 0}
+                onRegisterEditor={registerEditor}
+                onRegisterContainer={registerContainer}
+                onFocusSection={handleFocusSection}
+                onSectionUpdate={handleSectionUpdate}
+                onSelectionChange={handleSelectionChange}
+                onDocumentSettingsLoaded={handleDocumentSettingsLoaded}
+              />
+            ))}
 
             {documentSettings.footerText && (
-              <div className="mt-6 border-t border-gray-200 pt-2 text-center text-xs text-gray-500">
+              <div className="mt-8 border-t border-gray-200 pt-2 text-center text-xs text-gray-500">
                 {documentSettings.footerText}
               </div>
             )}
@@ -924,12 +1608,21 @@ export default function FullDocumentEditor({
         </main>
       </div>
 
-      <footer className="flex shrink-0 items-center justify-between border-t border-gray-200 bg-white px-4 py-1.5 text-[11px] text-gray-600">
+      <footer className="flex shrink-0 items-center justify-between border-t border-gray-200 bg-white px-4 py-1 text-[11px] text-gray-600">
         <span className="tabular-nums">
           Section: {activeWordCount.toLocaleString()} words · Document: {totalWords.toLocaleString()} words (~{totalPages} pages)
         </span>
-        <span>Manual save mode · zero autosave layout shifts</span>
+        <span>Manual save mode · Full document view</span>
       </footer>
+
+      <OperationConfirmModal
+        quote={pendingAi?.quote ?? null}
+        loading={runningAi}
+        onConfirm={() => void handleConfirmAi()}
+        onCancel={() => {
+          if (!runningAi) setPendingAi(null);
+        }}
+      />
     </div>
   );
 }

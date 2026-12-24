@@ -1413,6 +1413,13 @@ function WorkspaceContent() {
               label: section.label,
               text: project.content[section.key] || "",
             }))}
+          creditBalance={creditBalance}
+          onBalanceChanged={setCreditBalance}
+          onTermsRequired={() => {
+            setAcceptedTerms(false);
+            setTermsDialogOpen(true);
+          }}
+          onPurchaseCredits={() => setTopUpDialogOpen(true)}
           onSectionSaved={(sectionKey, contentText) => {
             setProject((prev) =>
               prev
