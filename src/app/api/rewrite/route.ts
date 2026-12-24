@@ -1,4 +1,5 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { GoogleGenerativeAI, GoogleGenerativeAIAbortError } from "@google/generative-ai";
+import { GEMINI_REQUEST_TIMEOUT_MS } from "@/lib/ai-config";
 import { NextResponse } from "next/server";
 import {
   billGeminiOperation,
@@ -38,7 +39,7 @@ const cascade = [
       try {
         console.log(`[Chunk Rewrite - Attempt ${attempt}] Sending request to ${currentModelName} (Temp: ${temperature})...`);
         return {
-          result: await model.generateContent(prompt),
+          result: await model.generateContent(prompt, { timeout: GEMINI_REQUEST_TIMEOUT_MS }),
           model: currentModelName,
         };
       } catch (error: any) {
@@ -193,6 +194,12 @@ export async function POST(req: Request) {
         ...(billingError.packages && { packages: billingError.packages }),
         ...billingError.details,
       }, { status: billingError.status });
+    }
+    if (error instanceof GoogleGenerativeAIAbortError) {
+      return NextResponse.json(
+        { code: "AI_TIMEOUT", error: "Text revision timed out. Reserved credits were released; please retry." },
+        { status: 504 }
+      );
     }
     return NextResponse.json(
       { error: "Failed to process the text rewriting pipeline." },

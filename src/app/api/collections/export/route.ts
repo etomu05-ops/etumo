@@ -54,7 +54,7 @@ export async function POST(req: Request) {
     const collectionRef = projectRef.collection("supervisorCollections").doc(body.collectionId);
     const collectionSnapshot = await collectionRef.get();
     const collectionData = collectionSnapshot.data();
-    if (!collectionSnapshot.exists || collectionData?.ownerId !== userId) {
+    if (!collectionSnapshot.exists || (collectionData?.userId !== userId && collectionData?.ownerId !== userId)) {
       return NextResponse.json({ error: "Supervisor collection not found." }, { status: 404 });
     }
     const [sectionSnapshots, feedbackSnapshots] = await Promise.all([

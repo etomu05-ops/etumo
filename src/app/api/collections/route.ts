@@ -44,7 +44,7 @@ export async function GET(req: Request) {
       }
       const collectionSnapshot = await projectRef.collection("supervisorCollections").doc(collectionId).get();
       const collectionData = collectionSnapshot.data();
-      if (!collectionSnapshot.exists || collectionData?.ownerId !== userId) {
+      if (!collectionSnapshot.exists || (collectionData?.userId !== userId && collectionData?.ownerId !== userId)) {
         return NextResponse.json({ error: "Supervisor collection not found." }, { status: 404 });
       }
       const [sectionSnapshots, feedbackSnapshots] = await Promise.all([
@@ -71,7 +71,7 @@ export async function GET(req: Request) {
     }
     const snapshots = await projectRef.collection("supervisorCollections").get();
     const collections = snapshots.docs
-      .filter((snapshot) => snapshot.data().ownerId === userId)
+      .filter((snapshot) => snapshot.data().userId === userId || snapshot.data().ownerId === userId)
       .map((snapshot) => {
         const data = snapshot.data();
         return {
@@ -171,7 +171,7 @@ export async function POST(req: Request) {
         throw new Error("COLLECTION_TOO_LARGE");
       }
       const data = {
-        ownerId: userId,
+        userId,
         projectId: body.projectId,
         name: collectionName,
         notes: collectionNotes,
@@ -234,7 +234,7 @@ export async function PATCH(req: Request) {
       .collection("supervisorCollections").doc(body.collectionId);
     const result = await getAdminDb().runTransaction(async (transaction) => {
       const snapshot = await transaction.get(collectionRef);
-      if (!snapshot.exists || snapshot.data()?.ownerId !== userId) return { status: "not_found" as const };
+      if (!snapshot.exists || (snapshot.data()?.userId !== userId && snapshot.data()?.ownerId !== userId)) return { status: "not_found" as const };
       const collectionData = snapshot.data()!;
       const update: Record<string, unknown> = {
         updatedAt: FieldValue.serverTimestamp(),
@@ -259,7 +259,7 @@ export async function PATCH(req: Request) {
         }
         const feedbackRef = collectionRef.collection("feedback").doc(randomUUID());
         transaction.create(feedbackRef, {
-          ownerId: userId,
+          userId,
           sectionKey: sectionKey || null,
           comment: body.comment.trim(),
           status: "open",
@@ -269,7 +269,7 @@ export async function PATCH(req: Request) {
         if (typeof body.feedbackId !== "string") throw new Error("INVALID_FEEDBACK_ID");
         const feedbackRef = collectionRef.collection("feedback").doc(body.feedbackId);
         const feedbackSnapshot = await transaction.get(feedbackRef);
-        if (!feedbackSnapshot.exists || feedbackSnapshot.data()?.ownerId !== userId) {
+        if (!feedbackSnapshot.exists || (feedbackSnapshot.data()?.userId !== userId && feedbackSnapshot.data()?.ownerId !== userId)) {
           throw new Error("FEEDBACK_NOT_FOUND");
         }
         transaction.update(feedbackRef, { status: "resolved" });

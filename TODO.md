@@ -4,7 +4,7 @@ This checklist tracks implementation of the provided AI Coding Agent Implementat
 
 ## 1. Baseline fixes and project setup
 
-- [x] Standardize new project ownership on `userId` in project creation, `src/lib/projectService.ts`, and dashboard queries; preserve reads of legacy `ownerId` documents.
+- [x] Standardize new project and supervisor collection ownership on `userId` in project creation, `src/lib/projectService.ts`, `src/app/api/collections/route.ts`, and dashboard queries; preserve reads of legacy `ownerId` documents.
 - [x] Route supervisor feedback and optional image submissions from the workspace to `/api/corrections`; do not send them to `/api/chapters`.
 - [x] Add `/login` or replace all `/login` navigation with a working authentication flow.
 - [x] Add `.env.example` containing variable names and safe placeholders only; document server-only secrets.
@@ -14,13 +14,13 @@ This checklist tracks implementation of the provided AI Coding Agent Implementat
 - [x] Define shared types for user credit accounts, credit transactions, payments, guideline profiles, sections, and editor documents.
 - [x] Add Firestore rules/index configuration and setup documentation required by the implemented data model.
 
-Baseline server routes for project generation, guideline parsing, correction, and DOCX export verify Firebase ID tokens and project ownership. Firestore rules restrict client reads and writes to owned records, permit active public questionnaire reads/response submissions, and keep server-managed billing and verification records private.
+Baseline server routes for project generation, guideline parsing, correction, and DOCX export verify Firebase ID tokens and project ownership. Firestore rules restrict client reads and writes to owned records, permit active public questionnaire reads while denying direct client writes to `responses` (submissions go through `/api/submit-response`), and keep server-managed billing, rate-limit (`otp_rate_limits`, `ai_rate_limits`), and verification records private.
 
 ## 2. Server-authoritative credit ledger
 
 - [x] Add `src/lib/pricing.ts` with the operation tariffs and four UGX credit packages from the specification.
 - [x] Encode the initial package catalog: Starter (100 credits / UGX 5,000), Standard (300 / UGX 12,000), Plus (750 / UGX 25,000), and Research (2,000 / UGX 55,000).
-- [x] Encode operation tariffs: guideline parse 5 credits; quick highlight edit 2 (up to 500 words); Similarity & AI Polish 4 (up to 500 words, +2 per additional 500); custom highlight prompt 3 (up to 500 words).
+- [x] Encode operation tariffs: guideline parse 5 credits; quick highlight edit 2 (up to 500 words); Similarity & AI Polish 4 (up to 500 words); custom highlight prompt 3 (up to 500 words). Note: AI routes reserve these flat amounts (or `countTokens` / 1-credit pre-reservations) and settle dynamically from Gemini token usage via `src/lib/ai-usage.ts`.
 - [x] Encode summary tariffs: up to 15 pages / ~7,500 words = 5 credits; 16–40 pages / ~20,000 words = 10; 41–100 pages / ~50,000 words = 18.
 - [x] Encode analysis tariffs: guideline compliance audit 8 credits; critical appraisal/gap extraction 10; synthesis matrix for 2–5 documents 15.
 - [x] Encode section generation tariffs: short (<800 target words) 8; standard (800–2,000) 15; long (2,000–4,000) 25; supervisor revision 10 per section.
@@ -33,9 +33,9 @@ Baseline server routes for project generation, guideline parsing, correction, an
 - [x] Record all grants, purchases, reservations, deductions, refunds, releases, and expirations in `credit_transactions/{txId}`.
 - [x] Require an idempotency key for every credit-consuming operation; never accept client-calculated balances or deductions.
 - [x] Return HTTP 402 with `INSUFFICIENT_CREDITS`, required/available amounts, and package options when a reservation cannot be fulfilled.
-- [x] Complete `ai_usage_logs` with versioned model-rate-based estimated costs; unknown models or incomplete token counts retain a `null` estimate.
+- [x] Complete `ai_usage_logs` with versioned model-rate-based estimated costs and dynamic token-based credit charges (3.6x markup via `GEMINI_USD_TO_UGX_RATE`); billing throws if model pricing or token metadata is unavailable.
 - [x] Release or refund the exact reserved bucket amounts when AI/export operations fail.
-- [x] Add 60-second Gemini request timeouts; timeout errors return 504 after releasing reservations.
+- [x] Add 60-second Gemini request timeouts across all credit-consuming AI routes; timeout errors return 504 after releasing reservations.
 - [x] Set explicit Gemini `maxOutputTokens` for credit-consuming AI operations.
 - [x] Configure controlled Gemini thinking/reasoning budgets for credit-consuming operations.
 - [x] Preserve free access to accounts, saved work, manual editing, viewing, existing downloads, balance checks, and watermarked exports at zero credits.
@@ -57,15 +57,15 @@ Baseline server routes for project generation, guideline parsing, correction, an
 - [x] Add `TermsConsentModal` and require explicit acceptance before the first paid AI/export operation; persist a versioned `acceptedTermsAt`.
 - [x] Add `OperationConfirmModal` showing action, server-quoted credit cost, current/remaining balance, and an academic review reminder.
 - [x] Add an optional “don't ask again” preference for low-cost quick edits; it only skips confirmation for server-quoted quick edits costing at most 2 credits.
-- [x] Add a low-balance banner at 30 credits or fewer with a pricing link and reassurance that saved work remains accessible; defer top-up until payment checkout is live.
-- [x] Show insufficient balances, all four planned packages, checkout-unavailable status, and free watermarked export availability where applicable.
+- [x] Add a low-balance banner at 30 credits or fewer with a pricing link and reassurance that saved work remains accessible.
+- [x] Show insufficient balances, all four packages, live MarzPay checkout access, and free watermarked export availability where applicable.
 - [x] Add a MarzPay package-selection and checkout flow with Ugandan phone input, payment initiation, status updates, and retry behavior.
 - [x] Wire credit-package checkout to server-authoritative prices and payment/credit APIs; keep paid legacy products on a fixed server-side product catalog.
 
 ## 5. Dynamic university guideline profile
 
 - [x] Use each uploaded handbook's `guidelinesProfile` as the authoritative structure; retain only project-specific legacy data for existing projects.
-- [x] Support PDF, TXT, PNG, JPEG, and WebP handbook uploads; reject unsupported or oversized files and surface parse errors.
+- [x] Support PDF, DOCX, TXT, PNG, JPEG, and WebP handbook uploads; reject unsupported or oversized files and surface parse errors.
 - [x] Parse exact section titles/order, required subheadings, rubric instructions, target word counts, formatting, citation style, and compliance rules.
 - [x] Save the typed profile on `projects/{projectId}` and retain the legacy guideline field for existing clients/projects.
 - [x] Render workspace navigation and generation steps from the profile (or project-specific legacy data); do not insert generic default chapters or formatting rules.

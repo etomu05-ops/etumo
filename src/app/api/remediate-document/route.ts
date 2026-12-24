@@ -1,4 +1,5 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { GoogleGenerativeAI, GoogleGenerativeAIAbortError } from "@google/generative-ai";
+import { GEMINI_REQUEST_TIMEOUT_MS } from "@/lib/ai-config";
 import { NextResponse } from "next/server";
 import {
   billGeminiOperation,
@@ -37,7 +38,7 @@ async function remediateDocumentWithResiliency(promptParts: any[], temperature: 
       try {
         console.log(`[Remediation - Attempt ${attempt}] Sending request to ${currentModelName} (Temp: ${temperature})...`);
         return {
-          result: await model.generateContent(promptParts),
+          result: await model.generateContent(promptParts, { timeout: GEMINI_REQUEST_TIMEOUT_MS }),
           model: currentModelName,
         };
       } catch (error: any) {
@@ -168,6 +169,13 @@ export async function POST(req: Request) {
         ...(billingError.packages && { packages: billingError.packages }),
         ...billingError.details,
       }, { status: billingError.status });
+    }
+
+    if (error instanceof GoogleGenerativeAIAbortError) {
+      return NextResponse.json(
+        { code: "AI_TIMEOUT", error: "Document revision timed out. Reserved credits were released; please retry." },
+        { status: 504 }
+      );
     }
 
     // CATCH THE CUSTOM CASCADE FAILURE

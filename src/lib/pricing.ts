@@ -35,7 +35,10 @@ export function getQuickHighlightEditCost(wordCount: number): number {
 
 export function getSimilarityAndAiPolishCost(wordCount: number): number {
   requirePositiveInteger(wordCount, "Word count");
-  return OPERATION_TARIFFS.similarityAndAiPolish + Math.ceil(Math.max(0, wordCount - 500) / 500) * 2;
+  if (wordCount > 500) {
+    throw new RangeError("Similarity and AI polish edits are limited to 500 words.");
+  }
+  return OPERATION_TARIFFS.similarityAndAiPolish;
 }
 
 export function getCustomHighlightPromptCost(wordCount: number): number {

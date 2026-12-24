@@ -1,4 +1,5 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { GoogleGenerativeAI, GoogleGenerativeAIAbortError } from "@google/generative-ai";
+import { GEMINI_REQUEST_TIMEOUT_MS } from "@/lib/ai-config";
 import { NextResponse } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
 import {
@@ -35,7 +36,7 @@ const cascade = [
       try {
         console.log(`[Instrument Parse - Attempt ${attempt}] Sending request to ${currentModelName}...`);
         return {
-          result: await model.generateContent(promptParts),
+          result: await model.generateContent(promptParts, { timeout: GEMINI_REQUEST_TIMEOUT_MS }),
           model: currentModelName,
         };
       } catch (error: any) {
@@ -218,6 +219,12 @@ export async function POST(req: Request) {
 
     if (error instanceof DocxTextExtractionError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    if (error instanceof GoogleGenerativeAIAbortError) {
+      return NextResponse.json(
+        { code: "AI_TIMEOUT", error: "Instrument parsing timed out. Reserved credits were released; please retry." },
+        { status: 504 }
+      );
     }
     // CATCH THE CUSTOM CASCADE FAILURE
     if (error.message === "ALL_MODELS_EXHAUSTED") {
