@@ -267,12 +267,15 @@ async function tableFromNode(
             child.type === "paragraph" || child.type === "heading"
           ).map((child) => {
             const alignment = getAlignment(child.attrs?.textAlign) || getAlignment(formatting.alignment);
+            const cellLineSpacing = typeof child.attrs?.lineSpacing === "number"
+              ? child.attrs.lineSpacing
+              : formatting.lineSpacing;
             return paragraph(child, formatting, {
               ...(alignment && { alignment }),
               spacing: {
                 after: 0,
-                ...(formatting.lineSpacing !== undefined && {
-                  line: Math.round(formatting.lineSpacing * 240),
+                ...(cellLineSpacing !== undefined && {
+                  line: Math.round(cellLineSpacing * 240),
                 }),
               },
             });

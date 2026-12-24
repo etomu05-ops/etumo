@@ -7,7 +7,7 @@ import Link from "next/link";
 import { db, auth } from "@/lib/firebase";
 import { doc, getDoc, collection, addDoc } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
-import LockedDocumentViewer from "@/components/LockedDocumentViewer";
+import LockedDocumentViewer, { type PreviewDocumentSettings, type PreviewTiptapNode } from "@/components/LockedDocumentViewer";
 import GuidelineUploader from "@/components/GuidelineUploader";
 import TermsConsentModal from "@/components/TermsConsentModal";
 import OperationConfirmModal, { OperationQuote } from "@/components/OperationConfirmModal";
@@ -78,6 +78,9 @@ function WorkspaceContent() {
   const [isEditingSection, setIsEditingSection] = useState(false);
   const [isEditingFullDocument, setIsEditingFullDocument] = useState(false);
   const [analysisAppendText, setAnalysisAppendText] = useState<string | undefined>();
+  const [previewSectionDocs, setPreviewSectionDocs] = useState<Record<string, PreviewTiptapNode | null>>({});
+  const [previewDocumentSettings, setPreviewDocumentSettings] = useState<PreviewDocumentSettings | null>(null);
+  const [previewRefreshKey, setPreviewRefreshKey] = useState(0);
 
   const [trafficErrorLevel, setTrafficErrorLevel] = useState<0 | 1 | 2>(0);
   const [failedChapterKey, setFailedChapterKey] = useState<string | null>(null);
@@ -351,10 +354,69 @@ function WorkspaceContent() {
     (c) => c.key !== "guidelines" && !generatedChapters.includes(c.key)
   );
 
-  const fullDocumentContent = currentStructure
-    .filter(c => c.key !== "guidelines" && project?.content[c.key])
-    .map(c => project?.content[c.key])
+  const fullDocumentSections = currentStructure
+    .filter((c) => c.key !== "guidelines" && project?.content[c.key])
+    .map((c) => ({
+      key: c.key,
+      content: project?.content[c.key] || "",
+      contentJson: previewSectionDocs[c.key] || null,
+    }));
+
+  const fullDocumentContent = fullDocumentSections
+    .map((section) => section.content)
     .join("\n\n\n[PAGE BREAK]\n\n\n");
+
+  useEffect(() => {
+    if (!previewChapter || !projectId || !project || isEditingSection || isEditingFullDocument) return;
+    const keysToLoad = previewChapter === "FULL_DOCUMENT"
+      ? currentStructure
+          .filter((c) => c.key !== "guidelines" && project.content[c.key])
+          .map((c) => c.key)
+      : [previewChapter];
+    if (keysToLoad.length === 0) return;
+
+    let active = true;
+    (async () => {
+      try {
+        const idToken = await auth.currentUser?.getIdToken();
+        if (!idToken || !active) return;
+        const results = await Promise.allSettled(
+          keysToLoad.map(async (key) => {
+            const response = await fetch(
+              `/api/sections?projectId=${encodeURIComponent(projectId)}&sectionKey=${encodeURIComponent(key)}`,
+              { headers: { Authorization: `Bearer ${idToken}` } },
+            );
+            if (!response.ok) return null;
+            const data = await readApiResponse<{
+              contentJson?: PreviewTiptapNode | null;
+              documentSettings?: PreviewDocumentSettings | null;
+            }>(response, "Unable to load section preview.");
+            return { key, data };
+          }),
+        );
+        if (!active) return;
+        const loadedDocs: Record<string, PreviewTiptapNode | null> = {};
+        let loadedSettings: PreviewDocumentSettings | null = null;
+        for (const result of results) {
+          if (result.status === "fulfilled" && result.value) {
+            const { key, data } = result.value;
+            loadedDocs[key] = data?.contentJson || null;
+            if (!loadedSettings && data?.documentSettings) {
+              loadedSettings = data.documentSettings;
+            }
+          }
+        }
+        setPreviewSectionDocs((prev) => ({ ...prev, ...loadedDocs }));
+        if (loadedSettings) setPreviewDocumentSettings(loadedSettings);
+      } catch {
+        // Fall back to plain-text preview silently if section fetch fails.
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [previewChapter, projectId, project, isEditingSection, isEditingFullDocument, currentStructure, previewRefreshKey]);
 
   const executeGenerateChapter = async (chapterKey: string) => {
     if (!requestPaidOperation()) return;
@@ -1360,6 +1422,7 @@ function WorkspaceContent() {
                   }
                 : null
             );
+            setPreviewRefreshKey((key) => key + 1);
           }}
           onExport={handleDownloadFullDocument}
           onClose={() => setIsEditingFullDocument(false)}
@@ -1436,6 +1499,7 @@ function WorkspaceContent() {
                 setProject((previous) => previous
                   ? { ...previous, content: { ...previous.content, [previewChapter]: contentText } }
                   : previous);
+                setPreviewRefreshKey((key) => key + 1);
               }}
             />
           ) : (
@@ -1443,7 +1507,12 @@ function WorkspaceContent() {
             <div className="max-w-4xl mx-auto w-full min-h-full flex flex-col shadow-2xl my-8">
 
               <div className="flex-1 p-0">
-                <LockedDocumentViewer content={previewChapter === "FULL_DOCUMENT" ? fullDocumentContent : project.content[previewChapter]} />
+                <LockedDocumentViewer
+                  content={previewChapter === "FULL_DOCUMENT" ? fullDocumentContent : project.content[previewChapter]}
+                  contentJson={previewChapter === "FULL_DOCUMENT" ? null : (previewSectionDocs[previewChapter] || null)}
+                  sections={previewChapter === "FULL_DOCUMENT" ? fullDocumentSections : undefined}
+                  documentSettings={previewDocumentSettings}
+                />
               </div>
 
               {previewChapter !== "FULL_DOCUMENT" && (
