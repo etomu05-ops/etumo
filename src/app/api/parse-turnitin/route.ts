@@ -76,6 +76,9 @@ export async function POST(req: Request) {
     if (!file) {
       return NextResponse.json({ error: "No file uploaded." }, { status: 400 });
     }
+    if (file.size < 1 || file.size > 10 * 1024 * 1024) {
+      return NextResponse.json({ error: "Turnitin reports must be between 1 byte and 10 MB." }, { status: 413 });
+    }
 
     const mimeType = file.type;
     if (mimeType !== "application/pdf") {
