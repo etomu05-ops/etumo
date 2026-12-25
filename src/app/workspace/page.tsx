@@ -103,6 +103,7 @@ function WorkspaceContent() {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [accessError, setAccessError] = useState<string | null>(null);
   const [creditBalance, setCreditBalance] = useState<number | null>(null);
+  const [creditStatusLabel, setCreditStatusLabel] = useState<string>("Free Credits");
   const [creditBalanceLoading, setCreditBalanceLoading] = useState(true);
   const [creditBalanceError, setCreditBalanceError] = useState<string | null>(null);
   const [billingNotice, setBillingNotice] = useState<string | null>(null);
@@ -143,15 +144,33 @@ function WorkspaceContent() {
       const response = await fetch("/api/credits/balance", {
         headers: { Authorization: `Bearer ${idToken}` },
       });
-      const data = await readApiResponse<{ creditBalance: number; phoneVerified?: boolean }>(
+      const data = await readApiResponse<{
+        creditBalance: number;
+        phoneVerified?: boolean;
+        currentPackageId?: string | null;
+        purchasedCredits?: number;
+        trialCredits?: number;
+        promoCredits?: number;
+      }>(
         response,
         "We couldn't load your credits. Please try again."
       );
       if (!Number.isSafeInteger(data.creditBalance) || data.creditBalance < 0) {
         throw new Error("Your credit balance couldn't be verified. Please try again.");
       }
+      const pkg = (data.currentPackageId || "").toLowerCase();
+      const nextStatusLabel =
+        pkg.includes("research") ? "Research"
+          : pkg.includes("plus") ? "Plus"
+            : pkg.includes("standard") ? "Standard"
+              : pkg.includes("starter") ? "Starter"
+                : (data.purchasedCredits || 0) > 0 ? "Paid Credits"
+                  : (data.trialCredits || 0) > 0 ? "Free Credits"
+                    : (data.promoCredits || 0) > 0 ? "Promo Credits"
+                      : "No Credits";
       if (isActive()) {
         setCreditBalance(data.creditBalance);
+        setCreditStatusLabel(nextStatusLabel);
         setPhoneVerified(data.phoneVerified === true);
         setCreditBalanceError(null);
       }
@@ -1437,7 +1456,7 @@ function WorkspaceContent() {
         />
       )}
 
-      {project && projectId && !isEditingFullDocument && (
+      {project && projectId && (
         <ProjectAiChat
           projectId={projectId}
           projectTitle={project.topic}
@@ -1445,6 +1464,8 @@ function WorkspaceContent() {
             workspaceStructure.map((section) => [section.key, section.label])
           )}
           creditBalance={creditBalance}
+          creditStatusLabel={creditStatusLabel}
+          inEditor={isEditingFullDocument}
           onBalanceChanged={setCreditBalance}
           onTermsRequired={() => {
             setAcceptedTerms(false);

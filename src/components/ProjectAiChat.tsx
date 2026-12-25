@@ -25,6 +25,8 @@ interface ProjectAiChatProps {
   projectTitle: string;
   sectionLabels: Record<string, string>;
   creditBalance: number | null;
+  creditStatusLabel?: string;
+  inEditor?: boolean;
   onBalanceChanged: (newBalance: number) => void;
   onTermsRequired: () => void;
   onPurchaseCredits: () => void;
@@ -43,12 +45,15 @@ export default function ProjectAiChat({
   projectTitle,
   sectionLabels,
   creditBalance,
+  creditStatusLabel = "Credits",
+  inEditor = false,
   onBalanceChanged,
   onTermsRequired,
   onPurchaseCredits,
   onSectionUpdated,
 }: ProjectAiChatProps) {
   const [open, setOpen] = useState(false);
+  const [labelHidden, setLabelHidden] = useState(false);
   const [messages, setMessages] = useState<ProjectChatMessage[]>([
     {
       role: "assistant",
@@ -185,7 +190,7 @@ export default function ProjectAiChat({
   };
 
   return (
-    <div className="fixed bottom-5 right-5 z-[115] flex flex-col items-end gap-3">
+    <div className={`fixed right-5 flex flex-col items-end gap-3 ${inEditor ? "bottom-12 z-[130]" : "bottom-5 z-[115]"}`}>
       {open && (
         <div
           role="dialog"
@@ -201,9 +206,9 @@ export default function ProjectAiChat({
                 </svg>
               </div>
               <div className="min-w-0">
-                <p className="truncate text-xs font-black tracking-wide">Project Research AI</p>
+                <p className="truncate text-xs font-black tracking-wide">Etomu AI</p>
                 <p className="truncate text-[10px] text-gray-300">
-                  Gemini Pro · {creditBalance !== null ? `${creditBalance} credits left` : "Credit-billed"}
+                  {creditStatusLabel} · {creditBalance !== null ? `${creditBalance.toLocaleString()} credits left` : "Credit-billed"}
                 </p>
               </div>
             </div>
@@ -396,18 +401,35 @@ export default function ProjectAiChat({
         </div>
       )}
 
-      <button
-        type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        title="Project Research AI — Ask anything about this project, explore ideas, or request edits directly (uses credits)."
-        aria-label="Open Project Research AI"
-        className="flex items-center gap-2 rounded-full bg-black px-4 py-3 text-xs font-black text-white shadow-xl ring-2 ring-[#d97706] transition-transform hover:scale-105 hover:bg-gray-900"
-      >
-        <svg className="h-5 w-5 text-[#f59e0b]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M12 3l1.9 4.8L19 9.7l-4.2 3.1 1.4 5.2L12 15.1 7.8 18l1.4-5.2L5 9.7l5.1-1.9L12 3Z" />
-        </svg>
-        <span>{open ? "Close AI" : "Project AI"}</span>
-      </button>
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setOpen((prev) => !prev)}
+          title={inEditor && labelHidden ? "Open Etomu AI" : "Etomu AI — Ask anything about this project, explore ideas, or request edits directly (uses credits)."}
+          aria-label="Open Etomu AI"
+          className={`flex items-center gap-2 rounded-full bg-black text-xs font-black text-white shadow-xl ring-2 ring-[#d97706] transition-transform hover:scale-105 hover:bg-gray-900 ${
+            inEditor && labelHidden ? "h-11 w-11 justify-center p-0" : "px-4 py-3"
+          }`}
+        >
+          <svg className="h-5 w-5 shrink-0 text-[#f59e0b]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 3l1.9 4.8L19 9.7l-4.2 3.1 1.4 5.2L12 15.1 7.8 18l1.4-5.2L5 9.7l5.1-1.9L12 3Z" />
+          </svg>
+          {!(inEditor && labelHidden) && (
+            <span>{open ? "Close AI" : "Etomu AI"}</span>
+          )}
+        </button>
+        {inEditor && !open && !labelHidden && (
+          <button
+            type="button"
+            onClick={() => setLabelHidden(true)}
+            title="Hide Etomu AI label"
+            aria-label="Hide Etomu AI label"
+            className="flex h-7 w-7 items-center justify-center rounded-full border border-gray-300 bg-white text-xs font-bold text-gray-600 shadow-md hover:bg-gray-100 hover:text-black"
+          >
+            ✕
+          </button>
+        )}
+      </div>
     </div>
   );
 }
