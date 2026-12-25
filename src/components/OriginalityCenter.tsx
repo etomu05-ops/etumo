@@ -35,9 +35,14 @@ interface InsufficientCreditsState {
   actionLabel: string;
   available: number;
   required: number;
+  purchasedOnly?: boolean;
 }
 
 const MAX_TURNITIN_FILE_BYTES = 10 * 1024 * 1024;
+const PASTE_MIN_CREDITS = OPERATION_TARIFFS.originalityPasteEditMin;
+const REPORT_SCAN_MIN_CREDITS = OPERATION_TARIFFS.originalityReportScanMin;
+const FULL_DOC_REVISION_MIN_CREDITS = OPERATION_TARIFFS.originalityFullDocRevisionMin;
+const CLEAN_EXPORT_CREDITS = OPERATION_TARIFFS.originalityCleanDocxExport;
 
 const PARSING_MESSAGES = [
   "Reading PDF structure...",
@@ -75,6 +80,7 @@ export default function OriginalityCenter() {
   const [latestProjectId, setLatestProjectId] = useState<string | null>(null);
 
   const [creditBalance, setCreditBalance] = useState<number | null>(null);
+  const [purchasedCredits, setPurchasedCredits] = useState<number | null>(null);
   const [creditBalanceLoading, setCreditBalanceLoading] = useState(false);
   const [termsDialogOpen, setTermsDialogOpen] = useState(false);
   const [topUpDialogOpen, setTopUpDialogOpen] = useState(false);
@@ -85,6 +91,7 @@ export default function OriginalityCenter() {
     const activeUser = targetUser ?? auth.currentUser;
     if (!activeUser) {
       setCreditBalance(null);
+      setPurchasedCredits(null);
       return;
     }
     setCreditBalanceLoading(true);
@@ -93,12 +100,15 @@ export default function OriginalityCenter() {
       const response = await fetch("/api/credits/balance", {
         headers: { Authorization: `Bearer ${idToken}` },
       });
-      const data = await readApiResponse<{ creditBalance: number }>(
+      const data = await readApiResponse<{ creditBalance: number; purchasedCredits?: number }>(
         response,
         "We couldn't load your credits. Please try again."
       );
       if (Number.isSafeInteger(data.creditBalance) && data.creditBalance >= 0) {
         setCreditBalance(data.creditBalance);
+      }
+      if (typeof data.purchasedCredits === "number" && data.purchasedCredits >= 0) {
+        setPurchasedCredits(data.purchasedCredits);
       }
     } catch (error) {
       console.error("Failed to load credit balance:", error);
@@ -140,6 +150,7 @@ export default function OriginalityCenter() {
         }
       } else {
         setCreditBalance(null);
+        setPurchasedCredits(null);
         setLatestProjectId(null);
       }
     });
@@ -163,7 +174,8 @@ export default function OriginalityCenter() {
     status: number,
     data: Record<string, unknown>,
     actionLabel: string,
-    fallbackMessage: string
+    fallbackMessage: string,
+    purchasedOnly = false
   ) => {
     if (status === 403 && data.code === "TERMS_REQUIRED") {
       setTermsDialogOpen(true);
@@ -172,13 +184,18 @@ export default function OriginalityCenter() {
     }
     if (status === 402 || data.code === "INSUFFICIENT_CREDITS") {
       const available =
-        typeof data.available === "number"
-          ? data.available
-          : typeof data.creditBalance === "number"
-            ? data.creditBalance
-            : creditBalance ?? 0;
-      const required = typeof data.required === "number" ? data.required : OPERATION_TARIFFS.cleanFullDocumentExport;
-      setInsufficientPopup({ actionLabel, available, required });
+        typeof data.availableCredits === "number"
+          ? data.availableCredits
+          : purchasedOnly
+            ? (purchasedCredits ?? 0)
+            : (creditBalance ?? 0);
+      const required =
+        typeof data.requiredCredits === "number"
+          ? data.requiredCredits
+          : purchasedOnly
+            ? FULL_DOC_REVISION_MIN_CREDITS
+            : PASTE_MIN_CREDITS;
+      setInsufficientPopup({ actionLabel, available, required, purchasedOnly });
       return true;
     }
     setErrorBanner(typeof data.error === "string" ? data.error : fallbackMessage);
@@ -219,6 +236,18 @@ export default function OriginalityCenter() {
       setErrorBanner("Please paste some text first.");
       return;
     }
+    if (!user) {
+      setErrorBanner("Please sign in to use academic text revision.");
+      return;
+    }
+    if (creditBalance !== null && creditBalance < PASTE_MIN_CREDITS) {
+      setInsufficientPopup({
+        actionLabel: type === "academic_edit" ? "Academic clarity edit" : "Citation-preserving edit",
+        available: creditBalance,
+        required: PASTE_MIN_CREDITS,
+      });
+      return;
+    }
 
     setIsProcessing(true);
     setCleanedResults(null);
@@ -227,7 +256,6 @@ export default function OriginalityCenter() {
     setErrorBanner(null);
 
     try {
-      if (!user) throw new Error("Please sign in to use academic text revision.");
       const idToken = await user.getIdToken();
       const response = await fetch("/api/rewrite", {
         method: "POST",
@@ -246,9 +274,7 @@ export default function OriginalityCenter() {
         return;
       }
 
-      if (typeof data.creditBalance === "number") {
-        setCreditBalance(data.creditBalance);
-      }
+      void refreshCreditBalance();
 
       const cleanedData = Array.isArray(data.cleanedData) ? data.cleanedData : [];
       if (data.success && cleanedData.length > 0 && typeof cleanedData[0]?.rewritten === "string") {
@@ -281,6 +307,18 @@ export default function OriginalityCenter() {
       setErrorBanner("Please select a Turnitin PDF report first.");
       return;
     }
+    if (!user) {
+      setErrorBanner("Please sign in before analyzing a report.");
+      return;
+    }
+    if (creditBalance !== null && creditBalance < REPORT_SCAN_MIN_CREDITS) {
+      setInsufficientPopup({
+        actionLabel: "Turnitin PDF report scan",
+        available: creditBalance,
+        required: REPORT_SCAN_MIN_CREDITS,
+      });
+      return;
+    }
 
     setIsParsing(true);
     setTurnitinData(null);
@@ -288,7 +326,6 @@ export default function OriginalityCenter() {
     setErrorBanner(null);
 
     try {
-      if (!user) throw new Error("Please sign in before analyzing a report.");
       const idToken = await user.getIdToken();
       const formData = new FormData();
       formData.append("file", selectedFile);
@@ -301,13 +338,11 @@ export default function OriginalityCenter() {
       const data = await readApiBody(response);
 
       if (!response.ok || data.error) {
-        handleApiBillingError(response.status, data, "Turnitin PDF analysis", "Failed to parse document.");
+        handleApiBillingError(response.status, data, "Turnitin PDF report scan", "Failed to parse document.");
         return;
       }
 
-      if (typeof data.creditBalance === "number") {
-        setCreditBalance(data.creditBalance);
-      }
+      void refreshCreditBalance();
 
       const raw = (data.data || {}) as Record<string, unknown>;
       const rawIssues = (raw.issues || {}) as Record<string, unknown>;
@@ -353,8 +388,25 @@ export default function OriginalityCenter() {
     setRemediatingType(null);
   };
 
+  const requiredPurchasedForRevision =
+    exportMode === "clean"
+      ? FULL_DOC_REVISION_MIN_CREDITS + CLEAN_EXPORT_CREDITS
+      : FULL_DOC_REVISION_MIN_CREDITS;
+
   const initiateDocumentRemediation = (type: "academic_edit" | "citation_edit") => {
     if (!selectedFile) return;
+    if (purchasedCredits !== null && purchasedCredits < requiredPurchasedForRevision) {
+      setInsufficientPopup({
+        actionLabel:
+          exportMode === "clean"
+            ? "Full PDF revision + Clean DOCX export"
+            : "Full PDF revision",
+        available: purchasedCredits,
+        required: requiredPurchasedForRevision,
+        purchasedOnly: true,
+      });
+      return;
+    }
     void executeDocumentRemediation(type);
   };
 
@@ -378,12 +430,14 @@ export default function OriginalityCenter() {
 
       if (!aiResponse.ok || aiData.error) {
         setRemediatingType(null);
-        handleApiBillingError(aiResponse.status, aiData, "Full document revision", "Failed to remediate the document.");
+        handleApiBillingError(
+          aiResponse.status,
+          aiData,
+          "Full PDF revision",
+          "Failed to remediate the document.",
+          true
+        );
         return;
-      }
-
-      if (typeof aiData.creditBalance === "number") {
-        setCreditBalance(aiData.creditBalance);
       }
 
       const compileHeaders: Record<string, string> = {
@@ -407,23 +461,29 @@ export default function OriginalityCenter() {
       if (!compileResponse.ok) {
         const compileData = await readApiBody(compileResponse);
         setRemediatingType(null);
+        void refreshCreditBalance();
         if (compileResponse.status === 402 || compileData.code === "INSUFFICIENT_CREDITS") {
-          setBillingNotice(`Revision completed (${aiData.creditsCharged} credits charged), but clean DOCX export requires ${OPERATION_TARIFFS.cleanFullDocumentExport} credits.`);
-          handleApiBillingError(compileResponse.status, compileData, "Clean DOCX export", "Not enough credits for clean DOCX export.");
+          setBillingNotice(
+            `Revision completed (${aiData.creditsCharged} purchased credits charged), but clean DOCX export requires ${CLEAN_EXPORT_CREDITS} purchased credits.`
+          );
+          handleApiBillingError(
+            compileResponse.status,
+            compileData,
+            "Clean DOCX export",
+            "Not enough purchased credits for clean DOCX export.",
+            true
+          );
           return;
         }
-        handleApiBillingError(compileResponse.status, compileData, "DOCX export", "Document compilation failed.");
+        handleApiBillingError(compileResponse.status, compileData, "DOCX export", "Document compilation failed.", exportMode === "clean");
         return;
       }
 
-      const balanceHeader = compileResponse.headers.get("X-Credit-Balance");
-      if (balanceHeader && /^\d+$/.test(balanceHeader)) {
-        setCreditBalance(Number(balanceHeader));
-      }
+      void refreshCreditBalance();
 
       setBillingNotice(
         exportMode === "clean"
-          ? `Charged ${aiData.creditsCharged} credits for revision + ${OPERATION_TARIFFS.cleanFullDocumentExport} credits for a clean DOCX export.`
+          ? `Charged ${aiData.creditsCharged} credits for revision + ${CLEAN_EXPORT_CREDITS} credits for a clean DOCX export.`
           : `Charged ${aiData.creditsCharged} credits for revision. Exported as a free watermarked draft.`
       );
 
@@ -443,26 +503,45 @@ export default function OriginalityCenter() {
     }
   };
 
+  const pasteInsufficient = user && creditBalance !== null && creditBalance < PASTE_MIN_CREDITS;
+  const scanInsufficient = user && creditBalance !== null && creditBalance < REPORT_SCAN_MIN_CREDITS;
+  const revisionPurchasedInsufficient =
+    user && purchasedCredits !== null && purchasedCredits < requiredPurchasedForRevision;
+
   return (
     <div className="space-y-8">
       {/* Live credit bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white px-5 py-3.5 shadow-sm">
-        <div className="flex items-center gap-3">
-          <span className="inline-flex h-2.5 w-2.5 rounded-full bg-amber-500" aria-hidden="true" />
-          <div className="text-sm text-gray-700">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white px-5 py-4 shadow-sm">
+        <div className="space-y-0.5">
+          <div className="flex flex-wrap items-center gap-3 text-sm text-gray-700">
+            <span className="inline-flex h-2.5 w-2.5 rounded-full bg-amber-500" aria-hidden="true" />
             {!user ? (
               <span>Sign in to view your credits and run revisions.</span>
             ) : creditBalanceLoading && creditBalance === null ? (
               <span>Loading credit balance...</span>
             ) : (
-              <span>
-                Available credits:{" "}
-                <strong className="font-black text-gray-900">
-                  {creditBalance !== null ? creditBalance.toLocaleString() : "—"}
-                </strong>
-              </span>
+              <>
+                <span>
+                  Total credits:{" "}
+                  <strong className="font-black text-gray-900">
+                    {creditBalance !== null ? creditBalance.toLocaleString() : "—"}
+                  </strong>
+                </span>
+                <span className="text-gray-300">|</span>
+                <span>
+                  Purchased:{" "}
+                  <strong className="font-black text-amber-700">
+                    {purchasedCredits !== null ? purchasedCredits.toLocaleString() : "—"}
+                  </strong>
+                </span>
+              </>
             )}
           </div>
+          {user && (
+            <p className="pl-5 text-[11px] text-gray-500">
+              Trial credits can be used for paste-text &amp; report scans. Full PDF revision &amp; clean DOCX export require purchased credits.
+            </p>
+          )}
         </div>
         {user && (
           <button
@@ -575,16 +654,26 @@ export default function OriginalityCenter() {
         </div>
       ) : (
         <div className={`space-y-8 ${remediatingType ? "hidden" : "block"}`}>
+          {/* PASTE TEXT CARD */}
           <div className="border border-gray-300 bg-white p-6 shadow-sm">
-            <div className="flex justify-between items-start mb-4">
+            <div className="flex justify-between items-start mb-3">
               <h2 className="text-xl font-bold tracking-tight text-gray-900">Academic text review</h2>
               <span className="text-[11px] font-mono text-gray-500">
                 {inputText.length.toLocaleString()} / 8,000 chars
               </span>
             </div>
-            <p className="mb-4 text-sm text-gray-600">
-              AI revisions use shared credits based on Gemini token usage. You will see the exact amount charged after the revision.
-            </p>
+
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-xs text-gray-700">
+              <span>
+                Cost: <strong className="text-gray-900">from {PASTE_MIN_CREDITS} credits</strong> (higher if token usage exceeds minimum · trial allowed)
+              </span>
+              {user && (
+                <span className={pasteInsufficient ? "font-bold text-red-600" : "font-semibold text-gray-600"}>
+                  Credits left: {creditBalance !== null ? creditBalance.toLocaleString() : "—"}
+                </span>
+              )}
+            </div>
+
             <textarea
               className="w-full border border-gray-300 p-4 bg-gray-50 outline-none text-sm rounded-none focus:border-black resize-y min-h-[150px] mb-4"
               placeholder="Paste a passage you want to improve for clarity while preserving its meaning and citations..."
@@ -592,24 +681,41 @@ export default function OriginalityCenter() {
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
             />
-            <div className="flex flex-col sm:flex-row gap-4 mb-4">
-              <button
-                onClick={() => handleFix("academic_edit")}
-                disabled={isProcessing}
-                title="Improve clarity, coherence, and academic tone while preserving meaning and citations"
-                className="flex-1 bg-black text-white px-6 py-3 text-xs font-bold uppercase tracking-widest hover:bg-gray-800 disabled:bg-gray-400 transition-colors rounded-none"
-              >
-                {isProcessing ? "Processing..." : "Improve clarity"}
-              </button>
-              <button
-                onClick={() => handleFix("citation_edit")}
-                disabled={isProcessing}
-                title="Tighten sentence structure while strictly protecting every in-text citation and attribution"
-                className="flex-1 bg-[#d97706] text-white px-6 py-3 text-xs font-bold uppercase tracking-widest hover:bg-[#b45309] disabled:bg-gray-400 transition-colors rounded-none"
-              >
-                {isProcessing ? "Processing..." : "Preserve citations"}
-              </button>
-            </div>
+
+            {pasteInsufficient ? (
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                <p className="text-xs font-semibold text-amber-900">
+                  You have {creditBalance} credits left. You need at least {PASTE_MIN_CREDITS} credits to revise text.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTopUpDialogOpen(true)}
+                  className="shrink-0 rounded-lg bg-black px-5 py-2.5 text-xs font-bold uppercase tracking-widest text-white hover:bg-gray-800"
+                >
+                  Purchase credits
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-col sm:flex-row gap-4 mb-4">
+                <button
+                  onClick={() => handleFix("academic_edit")}
+                  disabled={isProcessing}
+                  title="Improve clarity, coherence, and academic tone while preserving meaning and citations"
+                  className="flex-1 bg-black text-white px-6 py-3 text-xs font-bold uppercase tracking-widest hover:bg-gray-800 disabled:bg-gray-400 transition-colors rounded-none"
+                >
+                  {isProcessing ? "Processing..." : `Improve clarity · from ${PASTE_MIN_CREDITS} cr`}
+                </button>
+                <button
+                  onClick={() => handleFix("citation_edit")}
+                  disabled={isProcessing}
+                  title="Tighten sentence structure while strictly protecting every in-text citation and attribution"
+                  className="flex-1 bg-[#d97706] text-white px-6 py-3 text-xs font-bold uppercase tracking-widest hover:bg-[#b45309] disabled:bg-gray-400 transition-colors rounded-none"
+                >
+                  {isProcessing ? "Processing..." : `Preserve citations · from ${PASTE_MIN_CREDITS} cr`}
+                </button>
+              </div>
+            )}
+
             {cleanedResults && (
               <div className="bg-green-50 p-6 border border-green-200 mt-6 relative animate-in fade-in duration-300">
                 <h3 className="font-bold text-xs uppercase tracking-wider text-green-900 mb-2">Revised text</h3>
@@ -633,11 +739,24 @@ export default function OriginalityCenter() {
             )}
           </div>
 
+          {/* TURNITIN REPORT UPLOAD CARD */}
           <div className="border border-gray-300 bg-gray-50 p-8 text-center shadow-sm relative">
             <h3 className="font-bold text-lg text-gray-900 mb-2">Review a Turnitin report</h3>
-            <p className="text-sm text-gray-600 mb-6 max-w-md mx-auto">
-              Upload a PDF (up to 10 MB) to extract its similarity metrics, AI score, top sources, and flagged passages. Analysis uses shared credits based on Gemini token usage.
+            <p className="text-sm text-gray-600 mb-4 max-w-md mx-auto">
+              Upload a PDF (up to 10 MB) to extract similarity metrics, AI score, top sources, and flagged passages.
             </p>
+
+            <div className="mb-5 mx-auto max-w-md flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white px-3.5 py-2.5 text-xs text-gray-700 text-left">
+              <span>
+                Scan cost: <strong className="text-gray-900">from {REPORT_SCAN_MIN_CREDITS} credits</strong> (trial allowed)
+              </span>
+              {user && (
+                <span className={scanInsufficient ? "font-bold text-red-600" : "font-semibold text-gray-600"}>
+                  Left: {creditBalance !== null ? creditBalance.toLocaleString() : "—"}
+                </span>
+              )}
+            </div>
+
             <div className={`border-2 border-dashed ${selectedFile ? "border-green-500 bg-green-50" : "border-gray-400 bg-white"} p-8 mb-6 relative cursor-pointer hover:bg-gray-100 transition-colors`}>
               <input
                 type="file"
@@ -654,15 +773,32 @@ export default function OriginalityCenter() {
                 <p className="text-xs text-gray-400 mt-2">PDF report only · Max 10 MB</p>
               )}
             </div>
-            <button
-              onClick={handleDocumentUpload}
-              disabled={!selectedFile || isParsing}
-              className="bg-black text-white px-8 py-3 text-xs font-bold uppercase tracking-widest hover:bg-gray-800 disabled:bg-gray-400 transition-colors rounded-none"
-            >
-              {isParsing ? PARSING_MESSAGES[parsingMsgIndex] : "Analyze Document"}
-            </button>
+
+            {scanInsufficient ? (
+              <div className="mx-auto max-w-md flex flex-col sm:flex-row items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-left">
+                <p className="text-xs font-semibold text-amber-900">
+                  You have {creditBalance} credits left. Need at least {REPORT_SCAN_MIN_CREDITS} credits to scan a report.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTopUpDialogOpen(true)}
+                  className="shrink-0 rounded-lg bg-black px-5 py-2.5 text-xs font-bold uppercase tracking-widest text-white hover:bg-gray-800"
+                >
+                  Purchase credits
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={handleDocumentUpload}
+                disabled={!selectedFile || isParsing}
+                className="bg-black text-white px-8 py-3 text-xs font-bold uppercase tracking-widest hover:bg-gray-800 disabled:bg-gray-400 transition-colors rounded-none"
+              >
+                {isParsing ? PARSING_MESSAGES[parsingMsgIndex] : `Analyze Document · from ${REPORT_SCAN_MIN_CREDITS} cr`}
+              </button>
+            )}
           </div>
 
+          {/* REPORT MODAL */}
           {turnitinData && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm animate-in fade-in duration-300">
               <div className="bg-white border border-gray-300 max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 shadow-2xl relative text-left">
@@ -729,7 +865,7 @@ export default function OriginalityCenter() {
                   </div>
                 )}
 
-                <div className="mb-5 border border-gray-200 bg-white p-4">
+                <div className="mb-4 border border-gray-200 bg-white p-4">
                   <p className="text-xs font-bold uppercase tracking-wider text-gray-700 mb-2.5">DOCX export format</p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <button
@@ -743,7 +879,7 @@ export default function OriginalityCenter() {
                     >
                       <span className="block text-xs font-bold uppercase tracking-wider">Clean DOCX</span>
                       <span className={`block text-[11px] mt-0.5 ${exportMode === "clean" ? "text-amber-300" : "text-gray-500"}`}>
-                        +{OPERATION_TARIFFS.cleanFullDocumentExport} credits · No watermark
+                        +{CLEAN_EXPORT_CREDITS} purchased cr · No watermark
                       </span>
                     </button>
                     <button
@@ -763,26 +899,62 @@ export default function OriginalityCenter() {
                   </div>
                 </div>
 
-                <div className="bg-gray-50 border border-gray-200 p-3.5 mb-5">
-                  <p className="text-xs text-gray-700 leading-relaxed font-medium">
-                    AI revision is billed in shared credits based on Gemini token usage. Choose whether to preserve every in-text citation strictly or polish overall academic clarity.
+                {/* Upfront cost summary */}
+                <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-950 space-y-1">
+                  <div className="flex items-center justify-between font-bold">
+                    <span>Minimum required (purchased credits)</span>
+                    <span>{requiredPurchasedForRevision} credits</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>Your purchased balance</span>
+                    <span className={revisionPurchasedInsufficient ? "font-bold text-red-600" : "font-semibold"}>
+                      {purchasedCredits !== null ? purchasedCredits.toLocaleString() : "—"} credits
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-amber-800 pt-1">
+                    Trial credits do not apply to full PDF revision or clean DOCX export. Revision starts at {FULL_DOC_REVISION_MIN_CREDITS} credits (higher on long PDFs based on Gemini tokens).
                   </p>
                 </div>
 
-                <div className="flex flex-col gap-3">
-                  <button
-                    onClick={() => initiateDocumentRemediation("citation_edit")}
-                    className="w-full bg-black text-white font-bold py-4 flex flex-col items-center justify-center uppercase text-sm tracking-wider hover:bg-gray-800 transition-colors rounded-none shadow-md"
-                  >
-                    Citation-preserving revision
-                  </button>
-                  <button
-                    onClick={() => initiateDocumentRemediation("academic_edit")}
-                    className="w-full bg-[#d97706] text-white font-bold py-4 flex flex-col items-center justify-center uppercase text-sm tracking-wider hover:bg-[#b45309] transition-colors rounded-none shadow-md"
-                  >
-                    Academic clarity revision
-                  </button>
-                </div>
+                {revisionPurchasedInsufficient ? (
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setTopUpDialogOpen(true)}
+                      className="w-full bg-black text-white font-bold py-4 uppercase text-sm tracking-wider hover:bg-gray-800 transition-colors rounded-none shadow-md"
+                    >
+                      Purchase credits to revise ({requiredPurchasedForRevision} needed)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTurnitinData(null)}
+                      className="w-full border border-gray-300 bg-white text-gray-700 font-bold py-3 uppercase text-xs tracking-wider hover:bg-gray-50 transition-colors rounded-none"
+                    >
+                      Close
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    <button
+                      onClick={() => initiateDocumentRemediation("citation_edit")}
+                      className="w-full bg-black text-white font-bold py-4 flex flex-col items-center justify-center uppercase text-sm tracking-wider hover:bg-gray-800 transition-colors rounded-none shadow-md"
+                    >
+                      <span>Citation-preserving revision</span>
+                      <span className="text-[10px] font-medium text-amber-300 normal-case tracking-normal mt-0.5">
+                        From {requiredPurchasedForRevision} purchased credits
+                      </span>
+                    </button>
+                    <button
+                      onClick={() => initiateDocumentRemediation("academic_edit")}
+                      className="w-full bg-[#d97706] text-white font-bold py-4 flex flex-col items-center justify-center uppercase text-sm tracking-wider hover:bg-[#b45309] transition-colors rounded-none shadow-md"
+                    >
+                      <span>Academic clarity revision</span>
+                      <span className="text-[10px] font-medium text-amber-100 normal-case tracking-normal mt-0.5">
+                        From {requiredPurchasedForRevision} purchased credits
+                      </span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -800,16 +972,20 @@ export default function OriginalityCenter() {
           <div className="w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl border border-amber-100 animate-in zoom-in-95 duration-200">
             <div className="bg-gradient-to-br from-amber-500 via-orange-500 to-amber-600 px-6 py-6 text-white">
               <h2 id="orig-insufficient-title" className="text-xl font-black tracking-tight">
-                Top up to continue
+                {insufficientPopup.purchasedOnly ? "Purchased credits required" : "Top up to continue"}
               </h2>
               <p className="mt-1 text-sm text-amber-50">
-                You need a few more credits to run <strong>{insufficientPopup.actionLabel}</strong>.
+                {insufficientPopup.purchasedOnly
+                  ? `Full PDF revision & clean DOCX export use purchased credits only. Top up with Etomu Pay to run ${insufficientPopup.actionLabel}.`
+                  : `You need a few more credits to run ${insufficientPopup.actionLabel}.`}
               </p>
             </div>
             <div className="p-6">
               <div className="grid grid-cols-2 gap-3 mb-6">
                 <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4">
-                  <span className="block text-[10px] font-bold uppercase tracking-wider text-gray-500">Available</span>
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                    {insufficientPopup.purchasedOnly ? "Purchased left" : "Available"}
+                  </span>
                   <span className="mt-1 block text-2xl font-black text-gray-900">
                     {insufficientPopup.available.toLocaleString()}
                   </span>

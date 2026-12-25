@@ -77,9 +77,10 @@ export async function POST(req: Request) {
         const contentHash = createHash("sha256").update(rawText).digest("hex");
         const reservation = await reserveCredits({
           userId,
-          amount: OPERATION_TARIFFS.cleanFullDocumentExport,
+          amount: OPERATION_TARIFFS.originalityCleanDocxExport,
           operation: `clean-raw-document:${contentHash}`,
           idempotencyKey,
+          purchasedOnly: true,
         });
         reservationId = reservation.reservationId;
         if (!reservation.isNew) {

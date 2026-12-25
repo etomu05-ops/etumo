@@ -749,6 +749,7 @@ export async function reserveCredits(input: {
   amount: number;
   operation: string;
   idempotencyKey: string;
+  purchasedOnly?: boolean;
 }): Promise<CreditReservationResult> {
   assertUserId(input.userId);
   assertPositiveInteger(input.amount, "Reservation amount");
@@ -803,21 +804,27 @@ export async function reserveCredits(input: {
     const accountState = await loadAccountState(transaction, input.userId, now, accountData);
     const allocation = allocateCreditBuckets({
       amount: input.amount,
-      trialCredits: accountState.balances.trialCredits,
+      trialCredits: input.purchasedOnly ? 0 : accountState.balances.trialCredits,
       purchasedCredits: accountState.balances.purchasedCredits,
-      promoLots: accountState.activePromoLots.map((lot) => ({
-        bucketId: lot.id,
-        remainingCredits: lot.remainingCredits,
-        expiresAtMillis: lot.expiresAtMillis,
-      })),
+      promoLots: input.purchasedOnly
+        ? []
+        : accountState.activePromoLots.map((lot) => ({
+            bucketId: lot.id,
+            remainingCredits: lot.remainingCredits,
+            expiresAtMillis: lot.expiresAtMillis,
+          })),
     });
     if (!allocation) {
       throw new CreditLedgerError(
         "INSUFFICIENT_CREDITS",
-        "There are not enough credits for this operation.",
+        input.purchasedOnly
+          ? "This feature requires purchased credits. Top up with Etomu Pay to continue."
+          : "There are not enough credits for this operation.",
         {
           requiredCredits: input.amount,
-          availableCredits: accountState.balances.creditBalance,
+          availableCredits: input.purchasedOnly
+            ? accountState.balances.purchasedCredits
+            : accountState.balances.creditBalance,
         }
       );
     }
@@ -858,6 +865,7 @@ export async function reserveCredits(input: {
       operation: input.operation,
       idempotencyKey: input.idempotencyKey,
       allocations: allocation,
+      ...(input.purchasedOnly && { purchasedOnly: true }),
       createdAt: FieldValue.serverTimestamp(),
     });
     return {
@@ -922,15 +930,18 @@ export async function settleCredits(
       assertAccountBalanceConsistent(accountData);
       const accountState = await loadAccountState(transaction, userId, Date.now(), accountData);
       if (extraAmount > 0) {
+        const purchasedOnly = (reservation.data as CreditReservation & { purchasedOnly?: boolean }).purchasedOnly === true;
         const allocation = allocateCreditBuckets({
           amount: extraAmount,
-          trialCredits: accountState.balances.trialCredits,
+          trialCredits: purchasedOnly ? 0 : accountState.balances.trialCredits,
           purchasedCredits: accountState.balances.purchasedCredits,
-          promoLots: accountState.activePromoLots.map((lot) => ({
-            bucketId: lot.id,
-            remainingCredits: lot.remainingCredits,
-            expiresAtMillis: lot.expiresAtMillis,
-          })),
+          promoLots: purchasedOnly
+            ? []
+            : accountState.activePromoLots.map((lot) => ({
+                bucketId: lot.id,
+                remainingCredits: lot.remainingCredits,
+                expiresAtMillis: lot.expiresAtMillis,
+              })),
         });
         if (!allocation) {
           throw new CreditLedgerError(

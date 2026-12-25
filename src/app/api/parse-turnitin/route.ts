@@ -8,6 +8,7 @@ import {
   reserveGeminiOperation,
 } from "@/lib/ai-billing";
 import { getAuthenticatedUserId } from "@/lib/server-auth";
+import { OPERATION_TARIFFS } from "@/lib/pricing";
 
 // Initialize AI without binding a specific model globally
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
@@ -120,7 +121,9 @@ export async function POST(req: Request) {
     ];
 
     // Process via our universal resiliency cascade
-    reservationId = await reserveGeminiOperation(userId, "turnitin-report-analysis");
+    reservationId = await reserveGeminiOperation(userId, "turnitin-report-analysis", {
+      minCredits: OPERATION_TARIFFS.originalityReportScanMin,
+    });
     const generation = await parseTurnitinWithResiliency(promptParts);
     let responseText = generation.result.response.text().trim();
 
@@ -148,6 +151,7 @@ export async function POST(req: Request) {
       reservationId,
       model: generation.model,
       usageMetadata: generation.result.response.usageMetadata,
+      minCredits: OPERATION_TARIFFS.originalityReportScanMin,
     });
     settled = true;
     return NextResponse.json({ success: true, data: extractedData, ...billing }, { status: 200 });

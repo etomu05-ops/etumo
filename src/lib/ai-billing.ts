@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "crypto";
 import { Timestamp } from "firebase-admin/firestore";
-import { combineGeminiUsageLogs, getGeminiUsageLog, type AiUsageLogData } from "@/lib/ai-usage";
+import { getGeminiUsageLog, type AiUsageLogData } from "@/lib/ai-usage";
 import { getAdminDb } from "@/lib/firebase-admin";
 import { CREDIT_PACKAGES } from "@/lib/pricing";
 import {
@@ -35,13 +35,26 @@ export function getAiCreditError(error: unknown): {
   };
 }
 
-export async function reserveGeminiOperation(userId: string, operation: string): Promise<string> {
+export async function reserveGeminiOperation(
+  userId: string,
+  operation: string,
+  options?: { minCredits?: number; purchasedOnly?: boolean }
+): Promise<string> {
+  const minCredits = Math.max(1, options?.minCredits ?? 1);
+  const purchasedOnly = options?.purchasedOnly === true;
   const balances = await getCreditBalance(userId);
-  if (balances.creditBalance < 1) {
-    throw new CreditLedgerError("INSUFFICIENT_CREDITS", "Add credits before running this AI operation.", {
-      requiredCredits: 1,
-      availableCredits: balances.creditBalance,
-    });
+  const available = purchasedOnly ? balances.purchasedCredits : balances.creditBalance;
+  if (available < minCredits) {
+    throw new CreditLedgerError(
+      "INSUFFICIENT_CREDITS",
+      purchasedOnly
+        ? `This feature requires at least ${minCredits} purchased credits. Top up with Etomu Pay to continue.`
+        : `You need at least ${minCredits} credits to run this AI operation.`,
+      {
+        requiredCredits: minCredits,
+        availableCredits: available,
+      }
+    );
   }
 
   const now = Date.now();
@@ -64,9 +77,10 @@ export async function reserveGeminiOperation(userId: string, operation: string):
 
   const reservation = await reserveCredits({
     userId,
-    amount: 1,
+    amount: minCredits,
     operation,
     idempotencyKey: `${operation}:${randomUUID()}`,
+    purchasedOnly,
   });
   if (!reservation.isNew) {
     throw new CreditLedgerError("RESERVATION_CLOSED", "This AI operation could not reserve credits.");
@@ -85,17 +99,20 @@ export async function billGeminiOperation(input: {
   usage?: AiUsageLogData;
   model?: string;
   usageMetadata?: unknown;
+  minCredits?: number;
 }): Promise<{ creditsCharged: number }> {
-  const usage = input.usage || (input.model && input.usageMetadata !== undefined
+  const rawUsage = input.usage || (input.model && input.usageMetadata !== undefined
     ? getGeminiUsageLog(input.model, input.usageMetadata)
     : null);
-  if (!usage) throw new Error("Gemini usage metadata is required for billing.");
-  if (!usage.creditsCharged) {
+  if (!rawUsage) throw new Error("Gemini usage metadata is required for billing.");
+  if (!rawUsage.creditsCharged) {
     throw new Error("Gemini usage did not produce a valid credit charge.");
   }
+  const creditsCharged = Math.max(rawUsage.creditsCharged, input.minCredits ?? 1);
+  const usage: AiUsageLogData = { ...rawUsage, creditsCharged };
   const reservationId = input.reservationId || (await reserveCredits({
     userId: input.userId,
-    amount: usage.creditsCharged,
+    amount: creditsCharged,
     operation: input.operation,
     idempotencyKey: randomUUID(),
   })).reservationId;
@@ -111,5 +128,5 @@ export async function billGeminiOperation(input: {
     throw error;
   }
 
-  return { creditsCharged: usage.creditsCharged };
+  return { creditsCharged };
 }

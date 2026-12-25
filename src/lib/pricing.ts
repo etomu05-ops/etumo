@@ -17,6 +17,10 @@ export const OPERATION_TARIFFS = {
   cleanFullDocumentExport: 15,
   cleanSingleSectionExport: 5,
   watermarkedDraftExport: 0,
+  originalityPasteEditMin: 10,
+  originalityReportScanMin: 15,
+  originalityFullDocRevisionMin: 40,
+  originalityCleanDocxExport: 20,
 } as const;
 
 function requirePositiveInteger(value: number, label: string): void {

@@ -8,6 +8,7 @@ import {
   reserveGeminiOperation,
 } from "@/lib/ai-billing";
 import { getAuthenticatedUserId } from "@/lib/server-auth";
+import { OPERATION_TARIFFS } from "@/lib/pricing";
 
 // Initialize AI without binding a specific model globally
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
@@ -134,7 +135,10 @@ export async function POST(req: Request) {
     ];
 
     // Process via our universal resiliency cascade, passing the required temperature
-    reservationId = await reserveGeminiOperation(userId, "document-academic-revision");
+    reservationId = await reserveGeminiOperation(userId, "document-academic-revision", {
+      minCredits: OPERATION_TARIFFS.originalityFullDocRevisionMin,
+      purchasedOnly: true,
+    });
     const generation = await remediateDocumentWithResiliency(promptParts, temperature);
     let remediatedText = generation.result.response.text().trim();
 
@@ -148,6 +152,7 @@ export async function POST(req: Request) {
       reservationId,
       model: generation.model,
       usageMetadata: generation.result.response.usageMetadata,
+      minCredits: OPERATION_TARIFFS.originalityFullDocRevisionMin,
     });
     settled = true;
     return NextResponse.json({ success: true, remediatedText, ...billing }, { status: 200 });

@@ -9,6 +9,7 @@ import {
 } from "@/lib/ai-billing";
 import { combineGeminiUsageLogs, getGeminiUsageLog } from "@/lib/ai-usage";
 import { getAuthenticatedUserId } from "@/lib/server-auth";
+import { OPERATION_TARIFFS } from "@/lib/pricing";
 
 // Initialize AI without binding a specific model globally
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
@@ -96,7 +97,9 @@ export async function POST(req: Request) {
 
     const temperature = type === "academic_edit" ? 0.35 : 0.2;
 
-    reservationId = await reserveGeminiOperation(userId, "academic-text-revision");
+    reservationId = await reserveGeminiOperation(userId, "academic-text-revision", {
+      minCredits: OPERATION_TARIFFS.originalityPasteEditMin,
+    });
     // We process the array of flagged strings concurrently to speed up the response
     const rewritePromises = flaggedTexts.map(async (text) => {
       try {
@@ -165,6 +168,7 @@ export async function POST(req: Request) {
       operation: "academic-text-revision",
       reservationId,
       usage: combineGeminiUsageLogs(usageLogs),
+      minCredits: OPERATION_TARIFFS.originalityPasteEditMin,
     });
     settled = true;
 
