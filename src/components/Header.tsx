@@ -74,7 +74,7 @@ export default function Header() {
       />
 
       <div className="flex items-baseline gap-1">
-        <span aria-hidden="true" className="font-sans text-2xl font-black tracking-tighter leading-none lowercase sm:text-3xl">
+        <span aria-hidden="true" className="font-sans text-2xl font-black tracking-tighter leading-none sm:text-3xl">
           <span className="text-[#4285F4]">E</span>
           <span className="text-[#EA4335]">t</span>
           <span className="text-[#EA580C]">o</span>

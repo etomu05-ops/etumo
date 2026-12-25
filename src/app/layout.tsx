@@ -17,34 +17,61 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL("https://research.etomu.com"),
   title: {
-    default: "Etomu Research | Plan, write, and format your research.",
+    default: "Etomu Research | Claim 150 Free Credits — Write, Format & Review Your Research",
     template: "%s | Etomu Research",
   },
-  description: "Plan your research, draft and edit chapters around university guidelines, collect questionnaire responses, and export your work as a Word document.",
+  description:
+    "Claim 150 free credits on Etomu Research. Upload university guidelines, draft and format chapters in a full document editor, scan Turnitin reports in the Originality Center, collect questionnaire responses, and export clean Word (.docx) files.",
   applicationName: "Etomu Research",
-  keywords: ["Research AI", "Uganda University", "Academic Writing", "Dissertation AI", "Data Collection", "Etomu"],
+  alternates: {
+    canonical: "https://research.etomu.com",
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-snippet": -1,
+      "max-image-preview": "large",
+      "max-video-preview": -1,
+    },
+  },
+  keywords: [
+    "Etomu Research",
+    "Etomu",
+    "Uganda University Research",
+    "Dissertation Writing AI",
+    "Turnitin Report Review",
+    "Originality Center",
+    "Academic Writing Uganda",
+    "Data Collector Questionnaire",
+    "University Guidelines Formatting",
+  ],
   authors: [{ name: "Etomu Team" }],
   creator: "Etomu",
   openGraph: {
-    title: "Etomu Research | Plan, write, and format your research.",
-    description: "Plan your research, draft and edit chapters around university guidelines, collect questionnaire responses, and export your work as a Word document.",
+    title: "Etomu Research | Claim 150 Free Credits for Academic Writing & Formatting",
+    description:
+      "Plan your research, draft and format chapters around your university guidelines, review Turnitin reports, collect field data, and export clean DOCX files.",
     url: "https://research.etomu.com",
     siteName: "Etomu Research",
     type: "website",
     locale: "en_UG",
     images: [
       {
-        url: "/og-image.png", // Ensure you add this 1200x630 image to your public folder!
+        url: "/og-image.png",
         width: 1200,
         height: 630,
-        alt: "Etomu Research Dashboard Preview",
+        alt: "Etomu Research Workspace Preview",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Etomu Research | Plan, write, and format your research.",
-    description: "Plan your research, draft and edit chapters around university guidelines, collect questionnaire responses, and export your work as a Word document.",
+    title: "Etomu Research | Claim 150 Free Credits",
+    description:
+      "Draft and format chapters around university guidelines, review Turnitin reports, collect questionnaire responses, and export clean Word documents.",
     images: ["/og-image.png"],
   },
   icons: {

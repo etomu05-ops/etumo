@@ -11,10 +11,84 @@ import { CREDIT_PACKAGES, OPERATION_TARIFFS } from "@/lib/pricing";
 import type { PaymentProductId } from "@/lib/payment-products";
 
 const operationPrices = [
-  { name: "AI drafting, analysis, and revisions", price: "Token-based" },
-  { name: "Clean single-section DOCX export", price: `${OPERATION_TARIFFS.cleanSingleSectionExport} credits` },
-  { name: "Clean complete-document DOCX export", price: `${OPERATION_TARIFFS.cleanFullDocumentExport} credits` },
-  { name: "Watermarked draft export", price: "Free" },
+  {
+    category: "Workspace",
+    name: "AI drafting, chapter edits & Etomu AI project chat",
+    price: "Token-based",
+    creditType: "Trial or Purchased",
+  },
+  {
+    category: "Workspace",
+    name: "Guideline manual parsing",
+    price: `${OPERATION_TARIFFS.guidelineParse} credits`,
+    creditType: "Trial or Purchased",
+  },
+  {
+    category: "Workspace",
+    name: "Clean single-section DOCX export",
+    price: `${OPERATION_TARIFFS.cleanSingleSectionExport} credits`,
+    creditType: "Trial or Purchased",
+  },
+  {
+    category: "Workspace",
+    name: "Clean complete-document DOCX export",
+    price: `${OPERATION_TARIFFS.cleanFullDocumentExport} credits`,
+    creditType: "Trial or Purchased",
+  },
+  {
+    category: "Workspace",
+    name: "Watermarked draft DOCX export",
+    price: "Free",
+    creditType: "Free",
+  },
+  {
+    category: "Originality Center",
+    name: "Paste-text academic clarity / citation edit (max 8,000 chars)",
+    price: `From ${OPERATION_TARIFFS.originalityPasteEditMin} credits`,
+    creditType: "Trial or Purchased",
+  },
+  {
+    category: "Originality Center",
+    name: "Turnitin PDF report scan (similarity, AI score & sources)",
+    price: `From ${OPERATION_TARIFFS.originalityReportScanMin} credits`,
+    creditType: "Trial or Purchased",
+  },
+  {
+    category: "Originality Center",
+    name: "Full Turnitin PDF document revision",
+    price: `From ${OPERATION_TARIFFS.originalityFullDocRevisionMin} credits`,
+    creditType: "Purchased only",
+  },
+  {
+    category: "Originality Center",
+    name: "Clean revised DOCX export (no watermark)",
+    price: `${OPERATION_TARIFFS.originalityCleanDocxExport} credits`,
+    creditType: "Purchased only",
+  },
+  {
+    category: "Originality Center",
+    name: "Watermarked revised draft DOCX",
+    price: "Free",
+    creditType: "Free",
+  },
+  {
+    category: "Data Collector",
+    name: "Questionnaire / instrument generation",
+    price: "Token-based",
+    creditType: "Trial or Purchased",
+  },
+  {
+    category: "Data Collector",
+    name: "Instrument upload parsing",
+    price: "Token-based",
+    creditType: "Trial or Purchased",
+  },
+  {
+    category: "Data Collector",
+    name: "Field response AI summary",
+    price: "Token-based",
+    creditType: "Trial or Purchased",
+  },
 ];
 
 const packageBenefits: Record<string, string[]> = {
@@ -241,23 +315,41 @@ export default function PricingPage() {
         </section>
 
         <section>
-          <h2 className="mb-2 text-2xl font-black">How AI credits are calculated</h2>
+          <h2 className="mb-2 text-2xl font-black">How AI credits &amp; eligibility work</h2>
           <p className="mb-6 text-sm text-gray-600">
-            AI operations are charged from Gemini&apos;s reported input, output, and thinking tokens. The provider cost is multiplied by 3.6 and converted to credits; the final amount varies with the model and work required. Some operations show a credit reservation before you start. The final charge and unused-credit return are recorded when the operation completes.
+            AI operations are charged from Gemini&apos;s reported input, output, and thinking tokens (provider cost multiplied by 3.6 and converted to credits). Your <strong>150 free trial credits</strong> can be used across Workspace drafting, Data Collector, paste-text edits, and Turnitin report scans. Full Turnitin PDF document revision and clean Originality DOCX exports require <strong>purchased credits</strong>.
           </p>
-          <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white">
-            <table className="w-full text-left text-sm">
+          <div className="overflow-x-auto rounded-2xl border border-gray-200 bg-white">
+            <table className="w-full min-w-[600px] text-left text-sm">
               <thead className="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
                 <tr>
+                  <th className="px-5 py-4">Feature</th>
                   <th className="px-5 py-4">Operation</th>
-                  <th className="px-5 py-4 text-right">Credits</th>
+                  <th className="px-5 py-4">Credit Type</th>
+                  <th className="px-5 py-4 text-right">Cost</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {operationPrices.map((item) => (
-                  <tr key={item.name}>
-                    <td className="px-5 py-4">{item.name}</td>
-                    <td className="px-5 py-4 text-right font-bold">
+                  <tr key={`${item.category}-${item.name}`}>
+                    <td className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-gray-500">
+                      {item.category}
+                    </td>
+                    <td className="px-5 py-4 text-gray-900">{item.name}</td>
+                    <td className="px-5 py-4">
+                      <span
+                        className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                          item.creditType === "Purchased only"
+                            ? "bg-amber-100 text-amber-900"
+                            : item.creditType === "Free"
+                              ? "bg-green-100 text-green-800"
+                              : "bg-blue-50 text-blue-800"
+                        }`}
+                      >
+                        {item.creditType}
+                      </span>
+                    </td>
+                    <td className="px-5 py-4 text-right font-bold text-gray-900">
                       {item.price}
                     </td>
                   </tr>
