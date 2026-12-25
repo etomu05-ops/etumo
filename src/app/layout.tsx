@@ -15,7 +15,7 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://research.etomu.com"),
+  metadataBase: new URL("https://etomu.com"),
   title: {
     default: "Etomu Research | Claim 150 Free Credits — Write, Format & Review Your Research",
     template: "%s | Etomu Research",
@@ -24,7 +24,7 @@ export const metadata: Metadata = {
     "Claim 150 free credits on Etomu Research. Upload university guidelines, draft and format chapters in a full document editor, scan Turnitin reports in the Originality Center, collect questionnaire responses, and export clean Word (.docx) files.",
   applicationName: "Etomu Research",
   alternates: {
-    canonical: "https://research.etomu.com",
+    canonical: "https://etomu.com",
   },
   robots: {
     index: true,
@@ -54,7 +54,7 @@ export const metadata: Metadata = {
     title: "Etomu Research | Claim 150 Free Credits for Academic Writing & Formatting",
     description:
       "Plan your research, draft and format chapters around your university guidelines, review Turnitin reports, collect field data, and export clean DOCX files.",
-    url: "https://research.etomu.com",
+    url: "https://etomu.com",
     siteName: "Etomu Research",
     type: "website",
     locale: "en_UG",

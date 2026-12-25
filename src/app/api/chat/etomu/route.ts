@@ -29,7 +29,7 @@ const packageSummary = Object.values(CREDIT_PACKAGES)
   .map((pkg) => `${pkg.name}: ${pkg.credits.toLocaleString()} credits for ${pkg.priceUgx.toLocaleString("en-UG")} UGX`)
   .join("; ");
 
-const SYSTEM_INSTRUCTIONS = `You are Etomu Assistant, a friendly, concise, and accurate helper for Etomu Research (https://research.etomu.com).
+const SYSTEM_INSTRUCTIONS = `You are Etomu Assistant, a friendly, concise, and accurate helper for Etomu Research (https://etomu.com).
 Answer any question about Etomu clearly in plain, helpful language. Never invent features, prices, or guarantees.
 
 Verified Etomu facts:
