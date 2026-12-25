@@ -14,6 +14,7 @@ import OperationConfirmModal, { OperationQuote } from "@/components/OperationCon
 import SmsVerificationGate from "@/components/SmsVerificationGate";
 import DocumentAnalysisPanel from "@/components/DocumentAnalysisPanel";
 import PaymentModal from "@/components/PaymentModal";
+import ProjectAiChat from "@/components/ProjectAiChat";
 import { OPERATION_TARIFFS } from "@/lib/pricing";
 import { PAYMENT_PRODUCTS, type PaymentProductId } from "@/lib/payment-products";
 import { readApiBody, readApiResponse } from "@/lib/client-api";
@@ -1433,6 +1434,34 @@ function WorkspaceContent() {
           }}
           onExport={handleDownloadFullDocument}
           onClose={() => setIsEditingFullDocument(false)}
+        />
+      )}
+
+      {project && projectId && !isEditingFullDocument && (
+        <ProjectAiChat
+          projectId={projectId}
+          projectTitle={project.topic}
+          sectionLabels={Object.fromEntries(
+            workspaceStructure.map((section) => [section.key, section.label])
+          )}
+          creditBalance={creditBalance}
+          onBalanceChanged={setCreditBalance}
+          onTermsRequired={() => {
+            setAcceptedTerms(false);
+            setTermsDialogOpen(true);
+          }}
+          onPurchaseCredits={() => setTopUpDialogOpen(true)}
+          onSectionUpdated={(sectionKey, contentText) => {
+            setProject((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    content: { ...prev.content, [sectionKey]: contentText },
+                  }
+                : null
+            );
+            setPreviewRefreshKey((key) => key + 1);
+          }}
         />
       )}
 

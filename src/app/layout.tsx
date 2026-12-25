@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css"; 
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
+import EtomuHelpWidget from "@/components/EtomuHelpWidget";
 
 // Preserving your dynamic export
 export const dynamic = "force-dynamic";
@@ -74,6 +75,7 @@ export default function RootLayout({
         </main>
 
         <Footer />
+        <EtomuHelpWidget />
       </body>
     </html>
   );
